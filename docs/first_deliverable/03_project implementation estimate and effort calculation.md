@@ -1,5 +1,7 @@
 ## 1. Executive Summary: Capacity and Timeframe
 
+**Ex-post note:** Actual effort for Deliverables 1–2 is reconstructed in `docs/second_deliverable/04_effort and process variance D1-D2.md` (~24–29 h spent; Platform C–H still ahead).
+
 The total estimated effort to complete the entire operational cycle (**Tasks A–H**), the technical report, and the final demo amounts to **210–240 person-hours** (operational target: **220 hours**), based on a production capacity of **13 hours per week for each of the 3 team members** (**~39 team-hours/week**).
 
 

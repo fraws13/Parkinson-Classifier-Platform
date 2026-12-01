@@ -8,7 +8,7 @@ The platform is a SaaS service supporting binary classification **H** (Healthy) 
 
 The boundary of the UML diagrams is **the entire Parkinson Classifier SaaS platform** (UI, backend, database, inference service, and automated processes). **External actors:**
 
-- **A1 — Local Doctor:** works exclusively on patients under their ownership, inputs features, views predictions, and optionally confirms/corrects results.
+- **A1 — Local Doctor:** works exclusively on patients under their ownership, inputs features, views predictions, and mandatory confirms/corrects results.
 - **A2 — System Administrator (application role):** manages reassignments, configuration, and monitoring; cannot view cleartext clinical data through the application role.
 
 The **ML engine is internal** to the system and does not appear as an actor; similarly, NGINX, database, retraining worker, and scheduler are internal components. An *ML Engineer* becomes an actor only in a separate diagram of the offline training procedure, with a different boundary.
@@ -36,7 +36,7 @@ The **ML engine is internal** to the system and does not appear as an actor; sim
 | RF-08 | Feature Validation            | The API must reject unexpected keys or non-compliant values and apply an explicit policy on missing values.                                                             | Must     | MVP                                | Unknown feature → error; missing/NaN policy defined and tested.                    |
 | RF-09 | Prediction Request            | An authorized Doctor must be able to request an H/PD classification on the selected patient.                                                                            | Must     | MVP                                | Valid request with available model returns compliant class.                        |
 | RF-10 | Result Recording              | A valid prediction must produce a persisted report associated with the patient, with timestamp and model version.                                                       | Must     | MVP                                | Report available in the history of the correct patient.                            |
-| RF-11 | Clinical Feedback             | The Doctor should be able to confirm or report an error on a prediction for their patient.                                                                              | Should   | Arch.; Optional MVP                | Feedback linked to the specific prediction and doctor.                             |
+| RF-11 | Clinical Feedback             | The Doctor must confirm or report an error on a prediction for their patient.                                                                              | Should   | Arch.; Optional MVP                | Feedback linked to the specific prediction and doctor.                             |
 | RF-12 | Prediction History            | The Doctor should be able to view the history of reports/predictions of their own patients.                                                                             | Should   | MVP                                | Search and detail respect ownership.                                               |
 | RF-13 | Versioned ML I/O Contract     | The system must adopt the canonical set of 63 features from the schema file, vectorized in deterministic order by the server, and document the request/response format. | Must     | MVP                                | Schema–pipeline–API correspondence, automatable test.                              |
 | RF-14 | ML Pipeline                   | The pipeline must include imputation, standardization, filter feature selection (Mutual Information), and classifier.                                                   | Must     | MVP                                | Serialized bundle includes all trained steps.                                      |
@@ -108,6 +108,7 @@ User stories align technical development with clinical/governance value. Format:
 - **A (revocation):** Given the transfer of patient P from A to B has committed, When A attempts read or predict on P, Then the API returns 403.
 - **B (new owner):** Given the same transfer has committed, When B opens P, Then access is allowed.
 - **C (admin cleartext ban):** The Administrator UI/API never exposes clinical features or prediction outcomes in cleartext (RNF-15).
+If we want to set a trust boundary, only the Infrastructure operator, he is outside the scope of the application role
 
 ### US-03 — Clinical feedback and governance metric
 
@@ -116,7 +117,7 @@ User stories align technical development with clinical/governance value. Format:
 **Acceptance criteria:**
 
 - **A (scope):** Only the current owner may submit feedback; each event is linked to the specific report and its `model_version`.
-- **B (metric):** Only confirm/correct feedbacks enter the error-rate denominator; predictions without feedback are excluded.
+- **B (metric):** The confirm/correct feedbacks enter the error-rate denominator; predictions without feedback are excluded are not accepted.
 
 ### US-04 — Conditional retraining governance (Arch.)
 
