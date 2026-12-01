@@ -24,7 +24,7 @@ This note compares **actual effort and process** for the first and second delive
 
 Exported chart (same folder as this document). Grey = done · hollow/red = planned Platform path · diamonds = milestones · vertical line ≈ today.
 
-!https://github.com/fraws13/Parkinson-Classifier-Platform/blob/main/docs/third_deliverable/01_gantt%20diagram%20after%20D1D2.png
+[Link text Here](https://github.com/fraws13/Parkinson-Classifier-Platform/blob/main/docs/third_deliverable/01_gantt%20diagram%20after%20D1D2.png)
 
 ### Process diagram (aligned to the Gantt)
 
