@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
 
-export const sessionLifetime = 8 * 60 * 60 * 1000;
+export const sessionLifetime = 60 * 60 * 1000; //sessione di 1 ora, sia per il bd che per il frontend
 export const hashToken = value => createHash('sha256').update(value).digest('hex');
 export const publicUser = user => ({ id: user.id, name: user.name, email: user.email, username: user.username, role: user.role });
 

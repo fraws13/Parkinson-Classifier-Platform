@@ -53,13 +53,13 @@ npm run ml:dev
 
 In un altro terminale eseguire `npm run dev`. Il servizio ML ascolta solo su `127.0.0.1:8000`; Node usa `ML_API_URL` (default identico). Non esporre direttamente Python.
 
-Il modello è **ricostruito dal seed versionato**, non è l'artefatto originale del branch remoto, che manca dal repository. Lo split stratificato 80/20 con seed 42 è registrato in `contracts/dataset_split.json`; la selezione MI ha un seed esplicito. L'artefatto resta ignorato da Git e la versione include l'hash del file. Risultati della ricostruzione corrente: SVM CV ~0,597, hold-out ~0,667. Sono metriche didattiche, non validazione clinica. Le esecuzioni successive di training non devono essere usate per ottimizzare sul test hold-out.
+Il modello è **ricostruito dal seed versionato**, non è l'artefatto originale del branch remoto, che manca dal repository. Lo split stratificato 70/30 con seed 42 è registrato in `contracts/dataset_split.json`; la selezione MI ha un seed esplicito. L'artefatto resta ignorato da Git e la versione include l'hash del file. Risultati della ricostruzione corrente: SVM CV ~0,567, hold-out ~0,68. Sono metriche didattiche, non validazione clinica. Le esecuzioni successive di training non devono essere usate per ottimizzare sul test hold-out.
 
 Per i test Python: `.venv\Scripts\python.exe -m unittest discover -s py -p test_predict.py`.
 
 ## Organizzazione
 
-Il progetto usa workspace npm: `apps/web` contiene React/Vite e `apps/api` contiene Node/Express. Il servizio ML Python in `py/` resta separato e non è ancora collegato alla web app.
+Il progetto usa workspace npm: `apps/web` contiene React/Vite e `apps/api` contiene Node/Express.
 
 ```text
 apps/web/src/

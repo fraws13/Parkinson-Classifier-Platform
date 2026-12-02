@@ -25,6 +25,8 @@ FEATURE_NAMES: list[str] = SCHEMA["feature_names"]
 LABEL_MAP: dict[str, int] = SCHEMA["label_map"]  # {"H": 0, "PD": 1}
 ID_TO_LABEL = {v: k for k, v in LABEL_MAP.items()}
 
+# Caricamento del modello già in memoria, evitando di caricarlo ogni volta che viene chiamato il servizio.
+# scaler e model sono incorparti in pipeline.joblib
 BUNDLE: dict[str, Any] | None = None
 if MODEL_PATH.exists():
     BUNDLE = joblib.load(MODEL_PATH)
@@ -32,6 +34,8 @@ MODEL_VERSION = (
     f"{BUNDLE.get('model_name', 'model')}_{hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()[:16]}"
     if BUNDLE is not None else None
 )
+
+
 if BUNDLE is not None and BUNDLE.get('feature_names') != FEATURE_NAMES:
     raise RuntimeError('Model features differ from the versioned feature contract')
 
