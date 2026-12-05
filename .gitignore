@@ -11,6 +11,7 @@ __pycache__/
 .env
 .env.*
 !apps/api/.env.example
+!deploy/.env.example
 
 # IDE / OS
 .idea/

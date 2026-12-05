@@ -233,9 +233,8 @@ pratica il pattern Redundant Storage Architecture attraverso una configurazione 
 di scrittura (INSERT, UPDATE, DELETE). Questo vincolo garantisce la consistenza dei
 dati e previene conflitti di aggiornamento.
 • Nodo Replica (Slave): Mantiene una copia sincronizzata dei dati del Master ed è
-dedicato a servire le operazioni di lettura (SELECT). Questo componente è essenziale
-per il bilanciamento del carico ("Read/Write Splitting") e per garantire la continuità
-operativa in caso di guasto del Master (Failover).
+dedicato a servire le operazioni di lettura (SELECT). Questo componente è essenziale per il bilanciamento del carico ("Read/Write Splitting").
+Clinical & Identity DB: primary–replica PostgreSQL in streaming; l’applicazione scrive sul primary; la replica è in sola lettura. Failover/promotion automatica resta Arch. only.
 A livello di sicurezza, il database integra lo standard di crittografia simmetrica  AES-256-GCM , che abilita funzionalità
 crittografiche avanzate direttamente all’interno del motore SQL, permettendo di cifrare colonne specifiche (nome e features del paziente) prima che i dati vengano memorizzati su discoprima della persistenza tramite Prisma.
 La scelta di questi due campi è legato dal massimo beneficio GDPR/demo, minimo impatto su query e admin.

@@ -110,7 +110,20 @@ Richiede Node.js >= 22.12 (verificato con Node 24.14.1).
 docker compose -f deploy/docker-compose.yml up --build -d
 ```
 
-Ordine: Postgres healthy → ML healthy → API (migrate + server). UI/API: `http://127.0.0.1:3001`. ML: `http://127.0.0.1:8000/health`. Nel compose `DATABASE_URL` punta a `postgres` e `ML_API_URL` a `ml` (rete Docker), non a localhost.
+Ordine: Postgres **primary** healthy → replica streaming + ML → API (migrate + server sul primary). UI/API: `http://127.0.0.1:3001`. ML: `http://127.0.0.1:8000/health`. Primary host `:5432`, replica read-only demo `:5433`. `DATABASE_URL` punta a `postgres` (primary); `ML_API_URL` a `ml`. Credenziali DB in `deploy/.env` (vedi `deploy/.env.example`). Failover automatico = Arch. only.
+
+Se il volume primary esisteva già senza utente `replicator`, crea il ruolo una volta e riavvia la replica:
+
+```sh
+docker compose -f deploy/docker-compose.yml exec postgres \
+  psql -U user -d parkinson -c "CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD 'repl_pass_change_me';"
+docker compose -f deploy/docker-compose.yml exec postgres \
+  bash -c 'grep -q "replication replicator" "$PGDATA/pg_hba.conf" || echo "host replication replicator 0.0.0.0/0 scram-sha-256" >> "$PGDATA/pg_hba.conf"'
+docker compose -f deploy/docker-compose.yml exec postgres psql -U user -c "SELECT pg_reload_conf();"
+docker compose -f deploy/docker-compose.yml up -d --force-recreate postgres-replica
+```
+
+Verifica che la replica sia in recovery: `SELECT pg_is_in_recovery();` su porta `5433` deve dare `t`.
 4. Solo DB (senza API/ML): `docker compose -f deploy/docker-compose.yml up -d postgres`, poi sviluppo locale:
 
 ```sh
