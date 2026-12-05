@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
 }
 
 // CHECK constraints for role/adminSlot are versioned in the SQL migration.

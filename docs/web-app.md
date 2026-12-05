@@ -77,14 +77,14 @@ apps/web/src/
   styles/                  CSS globale e font locali
 
 apps/api/src/
-  server.js                Avvio HTTP, SQLite e distribuzione build frontend
+  server.js                Avvio HTTP, PostgreSQL e distribuzione build frontend
   app.js                   Configurazione Express e composizione delle dipendenze
   routes/                  URL, metodi HTTP e middleware di accesso
   controllers/             Validazione richieste e risposte HTTP
   services/                Logica applicativa, query e transazioni
   middleware/              Sessioni, ruoli, origine delle richieste ed errori
   validators/              Schemi Zod per i payload
-  db/prisma.js             Creazione client Prisma con adapter SQLite
+  db/prisma.js             Creazione client Prisma con adapter PostgreSQL (pg)
   telemetry/               Campioni di latenza e middleware di osservazione
 
 apps/api/prisma/
@@ -102,18 +102,32 @@ I servizi ricevono il client database tramite dependency injection; i test posso
 Richiede Node.js >= 22.12 (verificato con Node 24.14.1).
 
 1. Dalla radice eseguire `npm ci`.
-2. Copiare `apps/api/.env.example` in `apps/api/.env`.
-3. Impostare `ADMIN_PASSWORD` e `DOCTOR_PASSWORD`: devono essere differenti e lunghe almeno 12 caratteri. Non versionare il file `.env`.
-4. Eseguire, dalla radice:
+2. Copiare `apps/api/.env.example` in `apps/api/.env` e impostare `ADMIN_PASSWORD` / `DOCTOR_PASSWORD` (differenti, ≥12 caratteri) e `FIELD_ENCRYPTION_KEY` (32 byte in base64, es. `openssl rand -base64 32`). Non versionare il file `.env`.
+   Le colonne cliniche `Patient.name` e `Assessment.features` sono cifrate a riposo con **AES-256-GCM** in Node prima di Prisma; decrypt solo nel Clinical Core dopo ownership. L’admin non riceve questi campi. Dati seed già presenti in chiaro restano leggibili (compatibilità); i nuovi insert sono cifrati.
+3. **Stack Docker (consigliato):** dalla root, dopo aver fermato eventuali `parkinson-api` / `parkinson-ml` avviati a mano:
+
+```sh
+docker compose -f deploy/docker-compose.yml up --build -d
+```
+
+Ordine: Postgres healthy → ML healthy → API (migrate + server). UI/API: `http://127.0.0.1:3001`. ML: `http://127.0.0.1:8000/health`. Nel compose `DATABASE_URL` punta a `postgres` e `ML_API_URL` a `ml` (rete Docker), non a localhost.
+4. Solo DB (senza API/ML): `docker compose -f deploy/docker-compose.yml up -d postgres`, poi sviluppo locale:
 
 ```sh
 npm run db:generate
 npm run db:deploy
 npm run db:seed
+npm run ml:dev
 npm run dev
 ```
 
-Frontend: `http://localhost:5173`. API: `http://localhost:3001/api`.
+Frontend locale: `http://localhost:5173`. API locale: `http://localhost:3001/api`.
+5. Dopo il primo avvio Docker (o DB vuoto), seed/demo dalla root con Postgres raggiungibile su `localhost:5432`:
+
+```sh
+npm run db:seed
+npm run demo:configure
+```
 
 Account iniziali:
 
@@ -132,9 +146,9 @@ Le modifiche strutturali si descrivono in `schema.prisma`, poi si genera una **n
 npm run db:migrate -- --name descrizione_modifica
 ```
 
-Versionare schema e cartella delle migrazioni, non il file `.db`. Applicare le migrazioni esistenti con `npm run db:deploy` dalla radice. Il versionamento delle migrazioni non sostituisce i backup dei dati.
+Versionare schema e cartella delle migrazioni; il volume Docker conserva i dati PostgreSQL locali. Applicare le migrazioni esistenti con `npm run db:deploy` dalla radice. Il versionamento delle migrazioni non sostituisce i backup dei dati.
 
-La migrazione iniziale contiene anche CHECK e trigger SQLite per il singleton amministrativo e per l'assegnazione a medici attivi. Prisma non rappresenta questi controlli interamente nel modello: esaminare le future migrazioni che ricostruiscono queste tabelle e mantenere i vincoli SQL. Non usare `db push` in sostituzione delle migrazioni.
+La migrazione iniziale PostgreSQL contiene anche CHECK e trigger PL/pgSQL per il singleton amministrativo e per l'assegnazione a medici attivi. Prisma non rappresenta questi controlli interamente nel modello: esaminare le future migrazioni che ricostruiscono queste tabelle e mantenere i vincoli SQL. Non usare `db push` in sostituzione delle migrazioni.
 
 ## Verifiche
 

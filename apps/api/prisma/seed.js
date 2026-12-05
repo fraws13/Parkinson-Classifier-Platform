@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import bcrypt from 'bcryptjs';
 import { createDb } from '../src/db/prisma.js';
+import { encryptJson } from '../src/security/fieldCrypto.js';
 
 const db = createDb();
 try {
@@ -8,6 +9,9 @@ try {
   const doctorPassword = process.env.DOCTOR_PASSWORD;
   if (!adminPassword || !doctorPassword || adminPassword.length < 12 || doctorPassword.length < 12 || adminPassword === doctorPassword) {
     throw new Error('Imposta ADMIN_PASSWORD e DOCTOR_PASSWORD differenti, di almeno 12 caratteri, nel file apps/api/.env.');
+  }
+  if (!process.env.FIELD_ENCRYPTION_KEY) {
+    throw new Error('Imposta FIELD_ENCRYPTION_KEY (32 byte in base64) in apps/api/.env.');
   }
   const rows = JSON.parse(readFileSync(new URL('../../../contracts/patients_seed.json', import.meta.url), 'utf8'));
   const featureSchema = JSON.parse(readFileSync(new URL('../../../contracts/feature_schema.json', import.meta.url), 'utf8'));
@@ -24,7 +28,22 @@ try {
       const code = `PAH-${String(row.subject_id).padStart(3, '0')}`;
       const exists = await tx.patient.findUnique({ where: { sourceSubjectId: row.subject_id } });
       if (exists) continue;
-      await tx.patient.create({ data: { code, sourceSubjectId: row.subject_id, datasetSplit: trainIds.has(row.subject_id) ? 'TRAIN' : 'TEST', doctorId: doctors[index % doctors.length].id, assessments: { create: { features: row.features, schemaVersion: featureSchema.version, source: 'PAHAW_REFERENCE', referenceLabel: row.disease } } } });
+      await tx.patient.create({
+        data: {
+          code,
+          sourceSubjectId: row.subject_id,
+          datasetSplit: trainIds.has(row.subject_id) ? 'TRAIN' : 'TEST',
+          doctorId: doctors[index % doctors.length].id,
+          assessments: {
+            create: {
+              features: encryptJson(row.features),
+              schemaVersion: featureSchema.version,
+              source: 'PAHAW_REFERENCE',
+              referenceLabel: row.disease,
+            },
+          },
+        },
+      });
     }
     const logged = await tx.auditLog.findFirst({ where: { action: 'DEMO_IMPORTED' } });
     if (!logged) await tx.auditLog.create({ data: { actorId: admin.id, action: 'DEMO_IMPORTED', targetId: 'pahaw-demo' } });
