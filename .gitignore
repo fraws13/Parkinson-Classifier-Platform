@@ -12,6 +12,7 @@ __pycache__/
 .env.*
 !apps/api/.env.example
 !deploy/.env.example
+deploy/nginx/certs/
 
 # IDE / OS
 .idea/

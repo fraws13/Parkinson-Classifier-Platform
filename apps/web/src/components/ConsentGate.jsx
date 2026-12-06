@@ -22,5 +22,10 @@ export default function ConsentGate({ id, checked, onChange, disabled }) {
   );
 }
 
-export const CONSENT_REQUIRED_MESSAGE =
-  'Consenso informato mancante: spunta la casella di conferma acquisizione del consenso al trattamento dei dati sanitari (Art. 6 GDPR) prima di continuare.';
+export const CONSENT_REQUIRED_MESSAGE = (
+  <>
+    Consenso informato mancante: spunta la casella di conferma acquisizione del consenso al trattamento
+    dei dati sanitari prima di continuare.{' '}
+    <a href={GDPR_ART6_URL} target="_blank" rel="noreferrer">Art. 6 GDPR — liceità del trattamento</a>
+  </>
+);

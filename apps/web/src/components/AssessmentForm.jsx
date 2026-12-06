@@ -75,7 +75,7 @@ export default function AssessmentForm({
           disabled={busy}
           onChange={value => { setConsent(value); setError(''); }}
         />
-        <ErrorNotice>{error}</ErrorNotice>
+        <ErrorNotice title="Salvataggio non possibile" onClose={() => setError('')}>{error}</ErrorNotice>
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={onCancel} disabled={busy}>Annulla</button>
           <button className="button primary" disabled={busy}>{saving ? 'Salvataggio…' : 'Salva test'}</button>

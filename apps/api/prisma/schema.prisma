@@ -8,21 +8,36 @@ datasource db {
 
 // CHECK constraints for role/adminSlot are versioned in the SQL migration.
 model User {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  username     String?   @unique
-  name         String
-  passwordHash String
-  role         String
-  adminSlot    Int?      @unique
-  active       Boolean   @default(true)
-  createdAt    DateTime  @default(now())
-  patients     Patient[]
-  sessions     Session[]
-  auditEvents  AuditLog[]
+  id                String          @id @default(cuid())
+  email             String          @unique
+  username          String?         @unique
+  name              String
+  passwordHash      String
+  role              String
+  adminSlot         Int?            @unique
+  active            Boolean         @default(true)
+  totpEnabled       Boolean         @default(false)
+  totpSecret        String?
+  totpPendingSecret String?
+  createdAt         DateTime        @default(now())
+  patients          Patient[]
+  sessions          Session[]
+  auditEvents       AuditLog[]
+  totpChallenges    TotpChallenge[]
 }
 
 model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+model TotpChallenge {
   id        String   @id @default(cuid())
   tokenHash String   @unique
   userId    String

@@ -49,9 +49,9 @@ export default function PatientDetailPage({ id, onBack }) {
       } else if (draft === null) {
         setDraft({});
       }
-      setImportFeedback({ count, issues });
+      setImportFeedback({ count, issues, alertClosed: false });
     } catch (err) {
-      setImportFeedback({ error: err.message });
+      setImportFeedback({ error: err.message, alertClosed: false });
       if (draft === null) setDraft({});
     } finally {
       setImporting(false);
@@ -77,7 +77,14 @@ export default function PatientDetailPage({ id, onBack }) {
     finally { setPredicting(false); }
   }
 
-  if (error) return <><button className="text-button" onClick={onBack}>← Torna ai pazienti</button><ErrorNotice>{error}</ErrorNotice></>;
+  if (error) {
+    return (
+      <>
+        <button className="text-button" onClick={onBack}>← Torna ai pazienti</button>
+        <ErrorNotice title="Cartella non disponibile" onClose={onBack}>{error}</ErrorNotice>
+      </>
+    );
+  }
   if (!data) return <Loading />;
   const { patient } = data;
   const assessment = patient.assessments.find(a => a.id === assessmentId) || patient.assessments[0];
@@ -95,15 +102,19 @@ export default function PatientDetailPage({ id, onBack }) {
       </div>
       <Badge tone="green"><ShieldCheck size={13} /> Accesso autorizzato</Badge>
       {importFeedback?.count > 0 && <div className="notice success" role="status">{importFeedback.count} misure importate. Controlla le tre sezioni, conferma il consenso e premi Salva test.</div>}
-      <ErrorNotice>{importFeedback?.error || (importFeedback?.count === 0 && !(importFeedback?.issues?.length) ? 'Il file non contiene misure numeriche da importare.' : null)}</ErrorNotice>
-      {importFeedback?.issues?.length > 0 && (
-        <div className="notice error import-issues" role="alert">
-          <div>
-            <strong>Campi da correggere nel JSON</strong>
-            <ul>{importFeedback.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
-          </div>
-        </div>
-      )}
+      <ErrorNotice
+        title="Importazione JSON"
+        subtitle="Il file non può essere usato così com’è. Correggi i punti sotto e riprova."
+        details={!importFeedback?.alertClosed ? importFeedback?.issues : undefined}
+        onClose={() => setImportFeedback(current => (current ? { ...current, alertClosed: true } : null))}
+      >
+        {!importFeedback || importFeedback.alertClosed
+          ? null
+          : (importFeedback.error
+            || (importFeedback.count === 0 && !(importFeedback.issues?.length)
+              ? 'Il file non contiene misure numeriche da importare.'
+              : (importFeedback.issues?.length ? 'Alcuni campi del JSON non rispettano lo schema delle feature.' : null)))}
+      </ErrorNotice>
       {draft !== null && (
         <AssessmentForm
           patientId={id}
@@ -117,7 +128,7 @@ export default function PatientDetailPage({ id, onBack }) {
           onSaved={async saved => { closeDraft(); setAssessmentId(saved.id); setResult(null); setPredictConsent(false); await refresh(); }}
         />
       )}
-      <ErrorNotice>{predictionError}</ErrorNotice>
+      <ErrorNotice title="Predizione non eseguita" onClose={() => setPredictionError('')}>{predictionError}</ErrorNotice>
       {result && result.assessmentId === assessment?.id && <div className="notice success" role="status">Classe di appartenenza predetta: <strong>{result.label === 'PD' ? 'PD · Parkinson' : 'H · Controllo sano'}</strong></div>}
       {!assessment ? draft === null && <div className="empty">Nessun test disponibile. Aggiungi le misurazioni o importa un JSON per usare Predict.</div> : (
         <>

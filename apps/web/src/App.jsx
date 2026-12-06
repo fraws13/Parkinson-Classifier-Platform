@@ -52,7 +52,13 @@ export default function App() {
 
   let content;
   if (page === 'account') {
-    content = <AccountPage user={user} onPasswordChanged={() => { setUser(null); setSelected(null); }} />;
+    content = (
+      <AccountPage
+        user={user}
+        onPasswordChanged={() => { setUser(null); setSelected(null); }}
+        onUserUpdated={setUser}
+      />
+    );
   } else if (user.role === 'ADMIN') {
     content = page === 'doctors' ? <DoctorsPage /> : page === 'assignments' ? <AssignmentsPage /> : <DashboardPage />;
   } else {
@@ -63,7 +69,7 @@ export default function App() {
 
   return (
     <WorkspaceLayout user={user} page={page} onNavigate={id => { setPage(id); setSelected(null); }} onLogout={logout}>
-      <ErrorNotice>{sessionError}</ErrorNotice>
+      <ErrorNotice title="Sessione" onClose={() => setSessionError('')}>{sessionError}</ErrorNotice>
       {content}
     </WorkspaceLayout>
   );

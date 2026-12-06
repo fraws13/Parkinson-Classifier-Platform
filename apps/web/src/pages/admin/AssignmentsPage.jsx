@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowDownUp, ShieldCheck } from 'lucide-react';
 import { api } from '../../services/api';
 import { useLive } from '../../hooks/useLive';
@@ -20,7 +20,9 @@ export default function AssignmentsPage() {
   const [pending, setPending] = useState(false);
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
+  const [errorHidden, setErrorHidden] = useState(false);
   const close = useCallback(() => { if (!pending) setPatient(null); }, [pending]);
+  useEffect(() => { setErrorHidden(false); }, [error]);
 
   async function submit(event) {
     event.preventDefault(); setPending(true); setFormError('');
@@ -36,7 +38,7 @@ export default function AssignmentsPage() {
   return (
     <>
       <div className="page-heading"><div><div className="eyebrow">OWNERSHIP E CONTINUITÀ</div><h1>Il medico giusto, per ogni paziente.</h1><p>Trasferisci l’assegnazione mantenendo intatto lo storico clinico.</p></div></div>
-      <ErrorNotice>{error}</ErrorNotice>
+      <ErrorNotice title="Assegnazioni" onClose={() => setErrorHidden(true)}>{!errorHidden && error}</ErrorNotice>
       {success && <div className="notice success" role="status">{success}</div>}
       <section className="panel">
         <div className="panel-heading"><h2>Assegnazioni paziente–medico</h2><SearchBox value={query} onChange={setQuery} placeholder="Cerca codice o medico…" /></div>
@@ -48,7 +50,7 @@ export default function AssignmentsPage() {
           <form onSubmit={submit}>
             <label>Medico attuale<input value={patient.doctor.name} disabled /></label>
             <label>Nuovo medico<select name="toDoctorId" required defaultValue=""><option value="" disabled>Seleziona un medico</option>{data.doctors.filter(d => d.active && d.id !== patient.doctorId).map(d => <option key={d.id} value={d.id}>{d.name} · {d.patientCount} pazienti</option>)}</select></label>
-            <ErrorNotice>{formError}</ErrorNotice>
+            <ErrorNotice inline onClose={() => setFormError('')}>{formError}</ErrorNotice>
             <div className="modal-actions"><button type="button" className="button secondary" disabled={pending} onClick={close}>Annulla</button><button className="button primary" disabled={pending}>{pending ? 'Trasferimento…' : 'Conferma trasferimento'}</button></div>
           </form>
         </Modal>

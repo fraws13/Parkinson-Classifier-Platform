@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useLive } from '../../hooks/useLive';
@@ -18,7 +18,9 @@ export default function DoctorsPage() {
   const [doctorToDelete, setDoctorToDelete] = useState(null);
   const [deletePending, setDeletePending] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [errorHidden, setErrorHidden] = useState(false);
   const close = useCallback(() => { if (!pending) setOpen(false); }, [pending]);
+  useEffect(() => { setErrorHidden(false); }, [error]);
 
   async function submit(event) {
     event.preventDefault(); setFormError(''); setPending(true);
@@ -49,7 +51,7 @@ export default function DoctorsPage() {
   return (
     <>
       <div className="page-heading"><div><div className="eyebrow">GESTIONE ACCESSI</div><h1>Il team clinico.</h1><p>Registra i medici e consulta il loro carico di pazienti.</p></div><button className="button primary" onClick={() => { setFormError(''); setOpen(true); }}><Plus size={17} /> Registra medico</button></div>
-      <ErrorNotice>{error}</ErrorNotice>
+      <ErrorNotice title="Elenco medici" onClose={() => setErrorHidden(true)}>{!errorHidden && error}</ErrorNotice>
       {success && <div className="notice success" role="status">{success}</div>}
       <section className="panel">
         <div className="panel-heading"><h2>Medici registrati</h2><Badge>{data?.doctors.length || 0} account</Badge></div>
@@ -63,12 +65,12 @@ export default function DoctorsPage() {
             <label>Username<input name="username" required minLength={3} maxLength={64} pattern="[a-zA-Z0-9._-]+" autoComplete="off" placeholder="medic4" /></label>
             <label>Email<input name="email" type="email" required maxLength={254} autoComplete="off" placeholder="anna.conti@studio.it" /></label>
             <label>Password iniziale<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" placeholder="Almeno 12 caratteri" /></label>
-            <ErrorNotice>{formError}</ErrorNotice>
+            <ErrorNotice inline onClose={() => setFormError('')}>{formError}</ErrorNotice>
             <div className="modal-actions"><button type="button" className="button secondary" disabled={pending} onClick={close}>Annulla</button><button className="button primary" disabled={pending}>{pending ? 'Registrazione…' : 'Crea account'}</button></div>
           </form>
         </Modal>
       )}
-      {doctorToDelete && <Modal title="Elimina medico" subtitle={`Eliminando ${doctorToDelete.name} verrà rimosso l’account e verranno revocate le sue sessioni.`} onClose={() => { if (!deletePending) setDoctorToDelete(null); }}><div className="notice error"><Trash2 size={18} /><span>L’operazione è consentita solo per medici senza pazienti assegnati e senza attività cliniche nello storico.</span></div><ErrorNotice>{deleteError}</ErrorNotice><div className="modal-actions"><button type="button" className="button secondary" disabled={deletePending} onClick={() => setDoctorToDelete(null)}>Annulla</button><button type="button" className="button danger" disabled={deletePending} onClick={deleteDoctor}>{deletePending ? 'Eliminazione…' : 'Elimina medico'}</button></div></Modal>}
+      {doctorToDelete && <Modal title="Elimina medico" subtitle={`Eliminando ${doctorToDelete.name} verrà rimosso l’account e verranno revocate le sue sessioni.`} onClose={() => { if (!deletePending) setDoctorToDelete(null); }}><div className="notice error"><Trash2 size={18} /><span>L’operazione è consentita solo per medici senza pazienti assegnati e senza attività cliniche nello storico.</span></div><ErrorNotice inline onClose={() => setDeleteError('')}>{deleteError}</ErrorNotice><div className="modal-actions"><button type="button" className="button secondary" disabled={deletePending} onClick={() => setDoctorToDelete(null)}>Annulla</button><button type="button" className="button danger" disabled={deletePending} onClick={deleteDoctor}>{deletePending ? 'Eliminazione…' : 'Elimina medico'}</button></div></Modal>}
     </>
   );
 }

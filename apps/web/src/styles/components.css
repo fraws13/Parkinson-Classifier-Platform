@@ -63,6 +63,15 @@ input:disabled { background: #f5eeee; color: #746b6b; }
 .modal .close { position: absolute; top: 16px; right: 16px; color: var(--muted); }
 .modal .muted { font-size: 11px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 29px; padding-top: 22px; border-top: 1px solid var(--line); }
+.alert-dialog-body { display: flex; gap: 14px; align-items: flex-start; margin-top: 18px; }
+.alert-dialog-icon {
+  width: 42px; height: 42px; flex-shrink: 0; display: grid; place-items: center;
+  background: #fbeceb; color: #8d302b; border: 1px solid #a34944;
+}
+.alert-dialog-message { font-size: 12px; line-height: 1.75; color: #5d5555; overflow-wrap: anywhere; }
+.alert-dialog-message a { color: var(--graphite); font-weight: 700; }
+.alert-dialog-details { margin: 12px 0 0; padding-left: 18px; font-size: 11px; line-height: 1.7; color: #8d302b; }
+.import-issues-list { margin: 8px 0 0; padding-left: 18px; }
 .assessment-form { margin: 24px 0; }
 .form-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 20px 24px; border-top: 1px solid var(--line); }
 .assessment-form form > .notice { margin: 15px 24px; }
@@ -81,6 +90,8 @@ input:disabled { background: #f5eeee; color: #746b6b; }
 .feedback-panel, .timeline-panel { margin: 22px 0; }
 .feedback-form, .account-form { padding: 0 24px 8px; display: grid; gap: 16px; }
 .feedback-form textarea, .account-form input { width: 100%; }
+.totp-setup { display: grid; gap: 16px; }
+.totp-qr { display: block; width: 220px; height: 220px; border: 1px solid var(--line-strong); background: #fff; padding: 8px; }
 .feedback-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .feedback-choices label {
   display: flex; align-items: center; gap: 10px; margin: 0; padding: 14px 16px;

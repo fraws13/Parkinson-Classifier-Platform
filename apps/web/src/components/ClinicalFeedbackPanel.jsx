@@ -110,7 +110,7 @@ export default function ClinicalFeedbackPanel({ patientId, assessment, onSaved }
             onChange={event => setNote(event.target.value)}
           />
         </label>
-        <ErrorNotice>{error}</ErrorNotice>
+        <ErrorNotice title="Feedback non salvato" onClose={() => setError('')}>{error}</ErrorNotice>
         <div className="form-actions">
           <button className="button primary" disabled={saving}>
             {saving ? 'Salvataggio…' : 'Salva feedback'}

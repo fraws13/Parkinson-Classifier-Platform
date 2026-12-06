@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Activity, ArrowDownUp, Check, CircleHelp, Clock3, RefreshCw, ShieldCheck, Stethoscope, Users } from 'lucide-react';
 import { api } from '../../services/api';
 import { useLive } from '../../hooks/useLive';
@@ -16,7 +17,13 @@ function SlaRow({ label, value, status }) {
 
 export default function DashboardPage() {
   const { data, error, refresh } = useLive(loadDashboard);
-  if (!data) return error ? <ErrorNotice>{error}</ErrorNotice> : <Loading />;
+  const [errorHidden, setErrorHidden] = useState(false);
+  useEffect(() => { setErrorHidden(false); }, [error]);
+  if (!data) {
+    return error
+      ? <ErrorNotice title="Dashboard non disponibile" onClose={() => refresh()}>{error}</ErrorNotice>
+      : <Loading />;
+  }
   const { counts, doctors, telemetry: t, targets } = data;
   const maxPatients = Math.max(...doctors.map(d => d.patientCount), 1);
 
@@ -26,7 +33,7 @@ export default function DashboardPage() {
         <div><div className="eyebrow">PANORAMICA DEL SISTEMA</div><h1>Ogni dato, al suo posto.</h1><p>Persone, assegnazioni e salute del servizio in un’unica vista.</p></div>
         <button className="button secondary" onClick={refresh}><RefreshCw size={16} /> Aggiorna</button>
       </div>
-      <ErrorNotice>{error}</ErrorNotice>
+      <ErrorNotice title="Dashboard" onClose={() => setErrorHidden(true)}>{!errorHidden && error}</ErrorNotice>
       <div className="live-line"><span className="live-dot" /> {error ? 'Connessione da verificare' : 'Aggiornamento automatico ogni 5 secondi'}<span>Ultima lettura: {date(data.generatedAt)}</span></div>
       <div className="stats">
         <StatCard icon={Users} title="Pazienti assegnati" value={counts.patients} note="Training e inserimenti manuali" accent="featured" />
