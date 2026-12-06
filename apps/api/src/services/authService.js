@@ -25,5 +25,20 @@ export function createAuthService(db) {
     logout(sessionId) {
       return db.session.delete({ where: { id: sessionId } });
     },
+    async changePassword(userId, { currentPassword, newPassword }) {
+      const user = await db.user.findUnique({ where: { id: userId } });
+      if (!user?.active) return { status: 401, error: 'Sessione non valida.' };
+      const valid = await bcrypt.compare(currentPassword, user.passwordHash);
+      if (!valid) return { status: 401, error: 'Password attuale non corretta.' };
+
+      const passwordHash = await bcrypt.hash(newPassword, 12);
+      await db.$transaction(async tx => {
+        await tx.user.update({ where: { id: userId }, data: { passwordHash } });
+        // Force logout everywhere after a credential change.
+        await tx.session.deleteMany({ where: { userId } });
+        await tx.auditLog.create({ data: { actorId: userId, action: 'PASSWORD_CHANGED', targetId: userId } });
+      });
+      return { status: 204 };
+    },
   };
 }

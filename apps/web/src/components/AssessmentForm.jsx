@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../services/api';
 import ErrorNotice from './ErrorNotice';
+import ConsentGate, { CONSENT_REQUIRED_MESSAGE } from './ConsentGate';
 import { featureLabels } from '../utils/features';
 import { measurementIssue } from '../utils/assessmentImport';
 
@@ -11,12 +12,14 @@ export default function AssessmentForm({
 }) {
   const [task, setTask] = useState(1);
   const [error, setError] = useState('');
+  const [consent, setConsent] = useState(false);
   const busy = saving || importing;
 
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
     setError('');
+    if (!consent) return setError(CONSENT_REQUIRED_MESSAGE);
     const features = Object.fromEntries(featureSchema.feature_names.map(name => {
       const value = values[name];
       return [name, value == null || value === '' ? null : Number(value)];
@@ -31,7 +34,10 @@ export default function AssessmentForm({
     }
     onSavingChange(true);
     try {
-      const result = await api(`/clinical/patients/${patientId}/assessments`, { method: 'POST', body: JSON.stringify({ features }) });
+      const result = await api(`/clinical/patients/${patientId}/assessments`, {
+        method: 'POST',
+        body: JSON.stringify({ features, informedConsent: true }),
+      });
       await onSaved(result.assessment);
     } catch (err) { setError(err.message); }
     finally { onSavingChange(false); }
@@ -63,6 +69,12 @@ export default function AssessmentForm({
             </label>
           ))}
         </div>
+        <ConsentGate
+          id="assessment-informed-consent"
+          checked={consent}
+          disabled={busy}
+          onChange={value => { setConsent(value); setError(''); }}
+        />
         <ErrorNotice>{error}</ErrorNotice>
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={onCancel} disabled={busy}>Annulla</button>

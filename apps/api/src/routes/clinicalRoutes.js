@@ -10,5 +10,6 @@ export function createClinicalRoutes(controller, authenticated) {
   router.get('/patients/:id', controller.getPatient);
   router.post('/patients/:id/assessments', controller.createAssessment);
   router.post('/patients/:id/assessments/:assessmentId/predict', controller.predict);
+  router.post('/patients/:id/assessments/:assessmentId/feedback', controller.submitFeedback);
   return router;
 }

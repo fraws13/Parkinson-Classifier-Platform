@@ -30,6 +30,8 @@ services:
       - -c
       - hot_standby=on
     healthcheck:
+    #verifica se il database è pronto e se è in modalità PRIMARY
+    #test comando shell che esegue pg_isready per verificare la connessione al database, 0 test superato
       test: ['CMD-SHELL', 'pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB']
       interval: 5s
       timeout: 5s
@@ -56,6 +58,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
+    #verifica se il database è pronto e se è in modalità di replica (in recovery)
       test: ['CMD-SHELL', 'pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB && psql -U $$POSTGRES_USER -d $$POSTGRES_DB -tAc "SELECT pg_is_in_recovery()" | grep -q t']
       interval: 10s
       timeout: 5s

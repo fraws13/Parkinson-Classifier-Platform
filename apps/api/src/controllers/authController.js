@@ -1,4 +1,4 @@
-import { credentials } from '../validators/auth.js';
+import { credentials, changePassword } from '../validators/auth.js';
 import { publicUser, sessionLifetime } from '../services/authService.js';
 
 export function createAuthController(authService, { production }) {
@@ -15,6 +15,12 @@ export function createAuthController(authService, { production }) {
     },
     async logout(req, res) {
       await authService.logout(req.sessionId);
+      res.clearCookie('session', cookieOptions);
+      res.status(204).end();
+    },
+    async changePassword(req, res) {
+      const result = await authService.changePassword(req.user.id, changePassword.parse(req.body));
+      if (result.error) return res.status(result.status).json({ error: result.error });
       res.clearCookie('session', cookieOptions);
       res.status(204).end();
     },

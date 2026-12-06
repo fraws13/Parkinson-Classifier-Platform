@@ -22,7 +22,18 @@ export function createClinicalService(db, inference) {
     async listPatients(doctorId) {
       const patients = await db.patient.findMany({
         where: { doctorId, ...operationalPatients }, orderBy: { code: 'asc' },
-        select: { id: true, code: true, name: true, sourceSubjectId: true, datasetSplit: true, createdAt: true, _count: { select: { assessments: true } }, assessments: { orderBy: { createdAt: 'desc' }, take: 1, select: { referenceLabel: true, predictedLabel: true, source: true, createdAt: true } } },
+        select: {
+          id: true, code: true, name: true, sourceSubjectId: true, datasetSplit: true, createdAt: true,
+          _count: { select: { assessments: true } },
+          assessments: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: {
+              referenceLabel: true, predictedLabel: true, source: true, createdAt: true,
+              feedbackKind: true, clinicalLabel: true, feedbackAt: true,
+            },
+          },
+        },
       });
       return patients.map(({ _count, assessments, ...patient }) => ({
         ...patient,
@@ -95,11 +106,58 @@ export function createClinicalService(db, inference) {
         // Recheck ownership in the same write transaction as result persistence.
         const updated = await tx.assessment.updateMany({
           where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients } },
-          data: { prediction: result.prediction, predictedLabel: result.label, modelVersion: result.model_version, predictedAt: new Date() },
+          data: {
+            prediction: result.prediction,
+            predictedLabel: result.label,
+            modelVersion: result.model_version,
+            predictedAt: new Date(),
+            feedbackKind: null,
+            clinicalLabel: null,
+            feedbackNote: null,
+            feedbackAt: null,
+          },
         });
         if (!updated.count) return null;
         await tx.auditLog.create({ data: { actorId: doctorId, action: 'PREDICTION_CREATED', targetId: patientId } });
         return { prediction: result.prediction, label: result.label, model_version: result.model_version };
+      });
+    },
+    submitFeedback(patientId, assessmentId, body, doctorId) {
+      return db.$transaction(async tx => {
+        const assessment = await tx.assessment.findFirst({
+          where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients } },
+        });
+        if (!assessment) return { status: 404, error: 'Test o paziente non disponibile: verifica l’assegnazione corrente.' };
+        if (!assessment.predictedLabel || assessment.prediction == null) {
+          return { status: 409, error: 'Esegui prima una predizione: il feedback richiede un report classificato.' };
+        }
+
+        const clinicalLabel = body.kind === 'CONFIRMED' ? assessment.predictedLabel : body.clinicalLabel;
+        if (body.kind === 'CORRECTED' && clinicalLabel === assessment.predictedLabel) {
+          return { status: 400, error: 'In correzione la classe clinica deve differire dalla predizione del modello.' };
+        }
+
+        const updated = await tx.assessment.updateMany({
+          where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients }, predictedAt: assessment.predictedAt },
+          data: {
+            feedbackKind: body.kind,
+            clinicalLabel,
+            feedbackNote: body.note || null,
+            feedbackAt: new Date(),
+          },
+        });
+        if (!updated.count) return { status: 409, error: 'La predizione è cambiata: aggiorna la pagina e riprova.' };
+
+        await tx.auditLog.create({
+          data: {
+            actorId: doctorId,
+            action: body.kind === 'CONFIRMED' ? 'PREDICTION_CONFIRMED' : 'PREDICTION_CORRECTED',
+            targetId: patientId,
+          },
+        });
+
+        const saved = await tx.assessment.findUnique({ where: { id: assessmentId } });
+        return { status: 200, assessment: decryptAssessment(saved) };
       });
     },
   };

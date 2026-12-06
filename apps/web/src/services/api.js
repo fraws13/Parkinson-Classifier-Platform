@@ -7,7 +7,9 @@ export async function api(path, options = {}) {
   if (response.status === 204) return null;
   const data = await response.json();
   if (!response.ok) {
-    const error = new Error(data.error || 'Richiesta non riuscita.');
+    const fieldMessage = data.fields?.find(field => field.path?.includes('informedConsent'))?.message
+      || data.fields?.[0]?.message;
+    const error = new Error(fieldMessage || data.error || 'Richiesta non riuscita.');
     error.status = response.status;
     error.fields = data.fields;
     throw error;

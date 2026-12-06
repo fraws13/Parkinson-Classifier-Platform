@@ -7,5 +7,6 @@ export function createAuthRoutes(controller, authenticated) {
   router.post('/login', loginLimiter, controller.login);
   router.get('/me', authenticated, controller.me);
   router.post('/logout', authenticated, controller.logout);
+  router.post('/password', authenticated, controller.changePassword);
   return router;
 }

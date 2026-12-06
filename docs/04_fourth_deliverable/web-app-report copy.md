@@ -187,9 +187,11 @@ The feature names are validated against `contracts/feature_schema.json`. The UI 
 - `t2_*` → repeated letter “l”;
 - `t3_*` → bigram “le”.
 
-The browser rejects malformed JSON, unknown fields, non-finite values, percentages outside `0–1` and files larger than 64 KB. Valid fields remain in the draft when other fields have errors. Import does not save automatically and the source file is not stored.
+The browser rejects malformed JSON, unknown fields, non-finite values, percentages outside `0–1` and files larger than 64 KB. Valid fields remain in the draft when other fields have errors. Import does not save automatically and the source file is not stored. L’import JSON è disponibile per ogni paziente assegnato in fase di nuovo test, non solo per i pazienti creati a mano.
 
-The [example JSON](../../examples/manual-patient-test-example.json) contains all 63 features and leaves the classification to the model.
+### 5.1 Hard Gate per la privacy (Art. 6 GDPR)
+
+Ogni volta che il medico inserisce un vettore di feature — a mano o importando un JSON — è presente una checkbox obbligatoria per la conferma di acquisizione del consenso informato al trattamento dei dati sanitari dal paziente. La stessa conferma è richiesta prima di **Predict**. Senza la spunta attiva, la pressione del pulsante di salvataggio o predizione mostra un messaggio di errore (come mostrato in Figura 3.8), impedendo tecnicamente l’elaborazione di dati senza base giuridica (conformità all’Art. 6 del GDPR). Il testo include un collegamento alla visualizzazione dell’[Art. 6 GDPR](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX%3A32016R0679#d1e1888-1-1). L’API rifiuta le richieste prive di `informedConsent: true`.
 
 ## 6. Prediction flow
 
@@ -199,9 +201,9 @@ The doctor requests a prediction for a saved assessment through:
 POST /api/clinical/patients/:patientId/assessments/:assessmentId/predict
 ```
 
-The flow is:
+The request body must include `informedConsent: true`. The flow is:
 
-1. Node verifies the doctor session and current ownership.
+1. Node verifies the doctor session, current ownership and the informed-consent hard gate.
 2. Node loads the assessment without exposing it to another doctor.
 3. Node calls the internal Python `/predict` endpoint.
 4. The Python API validates the complete 63-feature vector and applies the serialized pipeline.
@@ -287,6 +289,7 @@ The implemented local controls include:
 - login rate limiting;
 - Helmet security headers;
 - validation through Zod;
+- Hard Gate sul consenso informato (`informedConsent`) in creazione test e predizione (Art. 6 GDPR);
 - audit records for registrations, transfers, assessments, predictions and deletions;
 - separation between administrator metadata views and clinical feature data.
 

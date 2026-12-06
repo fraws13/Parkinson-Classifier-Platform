@@ -1,4 +1,4 @@
-import { newPatient, newAssessment } from '../validators/clinical.js';
+import { newPatient, newAssessment, predictRequest, clinicalFeedback } from '../validators/clinical.js';
 
 export function createClinicalController(clinicalService) {
   return {
@@ -24,9 +24,20 @@ export function createClinicalController(clinicalService) {
       res.status(201).json({ assessment });
     },
     async predict(req, res) {
+      predictRequest.parse(req.body ?? {});
       const result = await clinicalService.predict(req.params.id, req.params.assessmentId, req.user.id);
       if (!result) return res.status(404).json({ error: 'Test o paziente non disponibile: verifica l’assegnazione corrente.' });
       res.json(result);
+    },
+    async submitFeedback(req, res) {
+      const result = await clinicalService.submitFeedback(
+        req.params.id,
+        req.params.assessmentId,
+        clinicalFeedback.parse(req.body),
+        req.user.id,
+      );
+      if (result.error) return res.status(result.status).json({ error: result.error });
+      res.json({ assessment: result.assessment });
     },
   };
 }

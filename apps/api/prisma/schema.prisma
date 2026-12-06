@@ -60,6 +60,10 @@ model Assessment {
   predictedLabel  String?
   modelVersion    String?
   predictedAt     DateTime?
+  feedbackKind    String?
+  clinicalLabel   String?
+  feedbackNote    String?
+  feedbackAt      DateTime?
   createdAt       DateTime  @default(now())
 
   @@index([patientId, createdAt])

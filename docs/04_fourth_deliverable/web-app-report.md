@@ -141,15 +141,15 @@ Dataset `TEST` subjects and imported subjects without a verified split remain st
 The import flow is implemented in the patient detail page and the shared assessment form:
 
 ```text
-Create manual patient
+Open any assigned patient folder
         ↓
-Open patient folder
-        ↓
-Import JSON
+Import JSON or Add test
         ↓
 Validate and prefill assessment draft
         ↓
 Review t1 / t2 / t3 sections
+        ↓
+Confirm informed consent (Hard Gate)
         ↓
 Save assessment
 ```
@@ -173,9 +173,13 @@ The feature names are validated against `contracts/feature_schema.json`. The UI 
 - `t2_*` → repeated letter “l”;
 - `t3_*` → bigram “le”.
 
-The browser rejects malformed JSON, unknown fields, non-finite values, percentages outside `0–1` and files larger than 64 KB. Valid fields remain in the draft when other fields have errors. Import does not save automatically and the source file is not stored.
+The browser rejects malformed JSON, unknown fields, non-finite values, percentages outside `0–1` and files larger than 64 KB. Valid fields remain in the draft when other fields have errors. Import does not save automatically and the source file is not stored. JSON import is available for every assigned patient when creating a new assessment, not only for manually created patients.
 
 The [example JSON](../../examples/manual-patient-test-example.json) contains all 63 features and leaves the classification to the model.
+
+### 5.1 Hard Gate for informed consent (Art. 6 GDPR)
+
+Whenever the doctor enters a feature vector — manually or by importing JSON — the UI requires an active checkbox confirming that informed consent for health-data processing has been obtained from the patient. The same hard gate applies before **Predict**. Without the checkbox, the save/predict action shows an error (see Figure 3.8) and the API rejects the request unless `informedConsent: true` is present, so processing cannot start without a stated legal basis under [Art. 6 GDPR](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX%3A32016R0679#d1e1888-1-1).
 
 ## 6. Prediction flow
 
@@ -185,9 +189,9 @@ The doctor requests a prediction for a saved assessment through:
 POST /api/clinical/patients/:patientId/assessments/:assessmentId/predict
 ```
 
-The flow is:
+The request body must include `informedConsent: true`. The flow is:
 
-1. Node verifies the doctor session and current ownership.
+1. Node verifies the doctor session, current ownership and the informed-consent hard gate.
 2. Node loads the assessment without exposing it to another doctor.
 3. Node calls the internal Python `/predict` endpoint.
 4. The Python API validates the complete 63-feature vector and applies the serialized pipeline.
@@ -251,7 +255,10 @@ The implemented local controls include:
 - login rate limiting;
 - Helmet security headers;
 - validation through Zod;
-- audit records for registrations, transfers, assessments, predictions and deletions;
+- informed-consent Hard Gate (`informedConsent`) on assessment creation and prediction (Art. 6 GDPR);
+- clinical feedback confirm/correct with audit (`PREDICTION_CONFIRMED` / `PREDICTION_CORRECTED`);
+- password change with forced revocation of all sessions;
+- audit records for registrations, transfers, assessments, predictions, feedback and deletions;
 - separation between administrator metadata views and clinical feature data.
 
 The local MVP does not yet implement the complete target perimeter described by the first architecture document, including NGINX TLS termination, managed WAF, east-west mTLS, external uptime monitoring and Kubernetes deployment.
@@ -281,10 +288,10 @@ Start the web application in a second terminal.
 npm run dev
 ```
 
-The local endpoints are:
+The endpoints are:
 
-- frontend: `http://localhost:5173`;
-- Node API: `http://localhost:3001`;
+- frontend: `http://127.0.0.1:5173`;
+- Node API: `http://127.0.0.1:3001`;
 - Python ML service: `http://127.0.0.1:8000`.
 
 The Python service must not be exposed directly to the browser. Node is its internal caller.
@@ -309,7 +316,7 @@ The current working tree may contain these excluded test files as local-only fil
 - Training subjects are used for application demonstrations; this must not be presented as generalization performance.
 - The inference response contains a class and model version, without a calibrated probability.
 - Password change and password recovery are not implemented.
-- The doctor can request and review a prediction. Mandatory confirmation or correction, specified in the newer requirements on `main`, remains to be implemented on `Fabrizio`.
+- Clinical feedback (confirm/correct + optional note) is available after prediction (RF-11), with a patient-level prediction timeline (RF-12) and password change that revokes all sessions.
 - New patient/test entry is available, while raw graphomotor acquisition is outside the web app.
 - NGINX, Docker, Docker Scout, Kubernetes and `wrk` evidence remain to be integrated into the delivery workflow.
 - External availability, outage duration and cloud SLA compliance are not measured by the current process.

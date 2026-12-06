@@ -1,4 +1,4 @@
-import { ArrowDownUp, ChevronRight, HeartPulse, LayoutDashboard, LogOut, ShieldCheck, Stethoscope, Users } from 'lucide-react';
+import { ArrowDownUp, ChevronRight, HeartPulse, KeyRound, LayoutDashboard, LogOut, ShieldCheck, Stethoscope, Users } from 'lucide-react';
 
 export default function WorkspaceLayout({ user, page, onNavigate, onLogout, children }) {
   const isAdmin = user.role === 'ADMIN';
@@ -7,8 +7,15 @@ export default function WorkspaceLayout({ user, page, onNavigate, onLogout, chil
       { id: 'dashboard', label: 'Panoramica', icon: LayoutDashboard },
       { id: 'doctors', label: 'Medici', icon: Stethoscope },
       { id: 'assignments', label: 'Assegnazioni', icon: ArrowDownUp },
+      { id: 'account', label: 'Account', icon: KeyRound },
     ]
-    : [{ id: 'patients', label: 'I miei pazienti', icon: Users }];
+    : [
+      { id: 'patients', label: 'I miei pazienti', icon: Users },
+      { id: 'account', label: 'Account', icon: KeyRound },
+    ];
+
+  const activeLabel = nav.find(item => item.id === page)?.label
+    || (isAdmin ? 'Panoramica' : 'Area clinica');
 
   return (
     <div className="workspace">
@@ -17,10 +24,10 @@ export default function WorkspaceLayout({ user, page, onNavigate, onLogout, chil
         <div className="workspace-label">CLINICAL WORKSPACE</div>
         <div className="role-tag"><ShieldCheck size={14} /> {isAdmin ? 'Amministrazione' : 'Area medico'}</div>
         <nav aria-label="Navigazione principale">
-          {nav.map(({ id, label, icon: Icon }) => (
-            <button key={id} className={(isAdmin ? page === id : true) ? 'active' : ''} onClick={() => onNavigate(id)}>
-              <span className="nav-number" aria-hidden="true">0{nav.findIndex(item => item.id === id) + 1}</span><Icon size={19} />{label}
-              {(isAdmin ? page === id : true) && <span className="nav-indicator" />}
+          {nav.map(({ id, label, icon: Icon }, index) => (
+            <button key={id} className={page === id ? 'active' : ''} onClick={() => onNavigate(id)}>
+              <span className="nav-number" aria-hidden="true">0{index + 1}</span><Icon size={19} />{label}
+              {page === id && <span className="nav-indicator" />}
             </button>
           ))}
         </nav>
@@ -33,7 +40,7 @@ export default function WorkspaceLayout({ user, page, onNavigate, onLogout, chil
       </aside>
       <div className="main-area">
         <header className="topbar">
-          <div><span>Workspace</span><ChevronRight size={14} /><strong>{isAdmin ? nav.find(n => n.id === page)?.label || 'Panoramica' : 'Area clinica'}</strong></div>
+          <div><span>Workspace</span><ChevronRight size={14} /><strong>{activeLabel}</strong></div>
           <div className="topbar-meta"><span className="secure-label"><ShieldCheck size={15} /> Sessione autenticata</span><span className="group-label">GROUP 2</span></div>
         </header>
         <main className="content">

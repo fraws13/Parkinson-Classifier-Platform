@@ -9,6 +9,7 @@ import DoctorsPage from './pages/admin/DoctorsPage';
 import AssignmentsPage from './pages/admin/AssignmentsPage';
 import PatientsPage from './pages/doctor/PatientsPage';
 import PatientDetailPage from './pages/doctor/PatientDetailPage';
+import AccountPage from './pages/AccountPage';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -18,7 +19,13 @@ export default function App() {
   const [sessionError, setSessionError] = useState('');
 
   useEffect(() => {
-    api('/auth/me').then(d => setUser(d.user)).catch(() => {}).finally(() => setLoading(false));
+    api('/auth/me')
+      .then(d => {
+        setUser(d.user);
+        setPage(d.user.role === 'ADMIN' ? 'dashboard' : 'patients');
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, []);
   useEffect(() => {
     if (!user) return;
@@ -44,7 +51,9 @@ export default function App() {
   }} />;
 
   let content;
-  if (user.role === 'ADMIN') {
+  if (page === 'account') {
+    content = <AccountPage user={user} onPasswordChanged={() => { setUser(null); setSelected(null); }} />;
+  } else if (user.role === 'ADMIN') {
     content = page === 'doctors' ? <DoctorsPage /> : page === 'assignments' ? <AssignmentsPage /> : <DashboardPage />;
   } else {
     content = selected

@@ -9,4 +9,29 @@ export const features = z.object(fields).strict().refine(value => Object.values(
 export const newPatient = z.object({
   name: z.string().trim().min(2).max(100),
 }).strict();
-export const newAssessment = z.object({ features }).strict();
+const informedConsent = z.boolean().refine(value => value === true, {
+  message: 'Consenso informato obbligatorio (Art. 6 GDPR).',
+});
+
+export const newAssessment = z.object({
+  features,
+  informedConsent,
+}).strict();
+
+export const predictRequest = z.object({
+  informedConsent,
+}).strict();
+
+export const clinicalFeedback = z.object({
+  kind: z.enum(['CONFIRMED', 'CORRECTED']),
+  clinicalLabel: z.enum(['H', 'PD']).optional(),
+  note: z.string().trim().max(500).optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.kind === 'CORRECTED' && !value.clinicalLabel) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['clinicalLabel'],
+      message: 'Specifica la classe clinica corretta (H o PD).',
+    });
+  }
+});

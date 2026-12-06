@@ -8,9 +8,21 @@ Gli stili sono separati in `styles/index.css` (token e regole base), `components
 
 ## Aggiornamento: dashboard medico e Predict
 
+### Feedback clinico (RF-11) e storico predizioni (RF-12)
+
+Dopo una predizione il medico può **confermare** o **correggere** la classe (H↔PD) con nota opzionale. Il feedback è legato al report e alla `modelVersion`; una nuova predizione sullo stesso test azzera il feedback precedente. L’evento viene scritto in audit (`PREDICTION_CONFIRMED` / `PREDICTION_CORRECTED`). Nella cartella paziente la timeline elenca i test con modello, esito e stato del feedback.
+
+### Cambio password e revoca sessioni
+
+Da **Account** (medico e amministratore) si aggiorna la password (min. 12 caratteri). Al successo tutte le sessioni dell’account vengono eliminate e l’utente deve rieffettuare il login.
+
+### Hard Gate consenso informato (Art. 6 GDPR)
+
+Ogni volta che il medico inserisce un vettore di feature — a mano o tramite import JSON — è obbligatoria una checkbox di conferma dell’acquisizione del consenso informato al trattamento dei dati sanitari. La stessa conferma è richiesta prima di **Predict**. Senza la spunta, salvataggio e predizione sono bloccati in UI e rifiutati dall’API (`informedConsent: true`). Il messaggio di errore rimanda all’[Art. 6 GDPR](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX%3A32016R0679#d1e1888-1-1) (liceità del trattamento).
+
 ### Importazione JSON dei test
 
-Dalla cartella di un paziente manuale il medico può scegliere **Importa JSON**. Il file viene letto nel browser e i valori validi compilano il modulo del nuovo test. Le sezioni restano separate per task, quindi `t1_*` appare in Spirale, `t2_*` in Lettera “l” e `t3_*` in Bigramma “le”. Prima del salvataggio il medico può correggere i dati importati.
+Dalla cartella di **qualsiasi paziente** assegnato (manuale o da dataset) il medico può scegliere **Importa JSON** o **Aggiungi test**. Il file viene letto nel browser e i valori validi compilano il modulo del nuovo test. Le sezioni restano separate per task, quindi `t1_*` appare in Spirale, `t2_*` in Lettera “l” e `t3_*` in Bigramma “le”. Prima del salvataggio il medico conferma il consenso e può correggere i dati importati.
 
 Formato consigliato:
 
