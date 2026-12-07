@@ -89,17 +89,41 @@ input:disabled { background: #f5eeee; color: #746b6b; }
 .consent-gate a:hover { text-decoration: underline; }
 .feedback-panel, .timeline-panel { margin: 22px 0; }
 .feedback-form, .account-form { padding: 0 24px 8px; display: grid; gap: 16px; }
+.feedback-modal-form { display: grid; gap: 16px; margin-top: 18px; }
+.feedback-modal-form label { margin: 0; }
+.feedback-modal-form textarea {
+  display: block; width: 100%; padding: 12px 13px; border: 1px solid var(--line-strong);
+  border-radius: 2px; margin-top: 8px; background: white; color: var(--ink); font-size: 12px;
+  font-family: inherit; resize: vertical;
+}
 .feedback-form textarea, .account-form input { width: 100%; }
 .totp-setup { display: grid; gap: 16px; }
 .totp-qr { display: block; width: 220px; height: 220px; border: 1px solid var(--line-strong); background: #fff; padding: 8px; }
-.feedback-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.feedback-choices label {
-  display: flex; align-items: center; gap: 10px; margin: 0; padding: 14px 16px;
-  border: 1px solid var(--line-strong); background: #fcf8f8; cursor: pointer; font-size: 11px;
+.feedback-slide-group { display: grid; gap: 10px; }
+.feedback-slide-heading { font-size: 11px; font-weight: 600; color: #544c4c; }
+.feedback-segmented {
+  position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px; border: 1px solid var(--graphite); background: #f3e9e9; border-radius: 2px;
 }
-.feedback-choices label.active { border-color: var(--graphite); background: #f3e7e7; }
-.feedback-choices input { accent-color: var(--graphite); }
-.feedback-correct-label { max-width: 320px; }
+.feedback-segmented-thumb {
+  position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px);
+  background: var(--graphite); border-radius: 2px;
+  transition: transform .22s cubic-bezier(.4, 0, .2, 1);
+}
+.feedback-segmented.is-corrected .feedback-segmented-thumb {
+  transform: translateX(100%);
+}
+.feedback-segmented-option {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center;
+  gap: 7px; border: 0; background: transparent; padding: 11px 10px;
+  font-size: 11px; font-weight: 700; color: #5d5555; cursor: pointer;
+  transition: color .2s ease;
+}
+.feedback-segmented-option.active { color: #fff; }
+.feedback-slide-hint {
+  font-size: 10px; line-height: 1.65; color: var(--muted); margin: 0;
+}
+.feedback-correct-label { max-width: 100%; }
 .feedback-summary { padding: 0 24px 24px; }
 .feedback-summary .eyebrow { display: block; margin-bottom: 8px; }
 .feedback-summary strong { font-size: 28px; font-family: var(--display-font); }

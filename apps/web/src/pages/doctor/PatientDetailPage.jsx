@@ -6,8 +6,9 @@ import { date, number } from '../../utils/format';
 import Badge from '../../components/Badge';
 import ErrorNotice from '../../components/ErrorNotice';
 import Loading from '../../components/Loading';
+import Modal from '../../components/Modal';
 import AssessmentForm from '../../components/AssessmentForm';
-import ClinicalFeedbackPanel from '../../components/ClinicalFeedbackPanel';
+import ClinicalFeedbackPanel, { ClinicalFeedbackModal } from '../../components/ClinicalFeedbackPanel';
 import ConsentGate, { CONSENT_REQUIRED_MESSAGE } from '../../components/ConsentGate';
 import PredictionTimeline from '../../components/PredictionTimeline';
 import { featureLabels } from '../../utils/features';
@@ -27,10 +28,21 @@ export default function PatientDetailPage({ id, onBack }) {
   const [predictionError, setPredictionError] = useState('');
   const [result, setResult] = useState(null);
   const [predictConsent, setPredictConsent] = useState(false);
+  const [predictModalOpen, setPredictModalOpen] = useState(false);
+  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
 
   function closeDraft() {
     setDraft(null);
     setImportFeedback(null);
+  }
+
+  function selectAssessment(nextId) {
+    setAssessmentId(nextId);
+    setResult(null);
+    setPredictionError('');
+    setPredictConsent(false);
+    setPredictModalOpen(false);
+    setFeedbackModalOpen(false);
   }
 
   async function importJson(event) {
@@ -59,6 +71,7 @@ export default function PatientDetailPage({ id, onBack }) {
   }
 
   async function predict(assessment) {
+    if (!assessment || assessment.predictedLabel || predicting) return;
     setPredictionError('');
     setResult(null);
     if (!predictConsent) {
@@ -72,6 +85,8 @@ export default function PatientDetailPage({ id, onBack }) {
         body: JSON.stringify({ informedConsent: true }),
       });
       setResult({ ...response, assessmentId: assessment.id });
+      setPredictModalOpen(false);
+      setPredictConsent(false);
       await refresh();
     } catch (err) { setPredictionError(err.message); }
     finally { setPredicting(false); }
@@ -88,6 +103,8 @@ export default function PatientDetailPage({ id, onBack }) {
   if (!data) return <Loading />;
   const { patient } = data;
   const assessment = patient.assessments.find(a => a.id === assessmentId) || patient.assessments[0];
+  const isPredicted = Boolean(assessment?.predictedLabel);
+  const hasFeedback = Boolean(assessment?.feedbackKind);
 
   return (
     <>
@@ -125,29 +142,23 @@ export default function PatientDetailPage({ id, onBack }) {
           saving={savingAssessment}
           onSavingChange={setSavingAssessment}
           onCancel={closeDraft}
-          onSaved={async saved => { closeDraft(); setAssessmentId(saved.id); setResult(null); setPredictConsent(false); await refresh(); }}
+          onSaved={async saved => { closeDraft(); selectAssessment(saved.id); await refresh(); }}
         />
       )}
-      <ErrorNotice title="Predizione non eseguita" onClose={() => setPredictionError('')}>{predictionError}</ErrorNotice>
+      {!predictModalOpen && <ErrorNotice title="Predizione non eseguita" onClose={() => setPredictionError('')}>{predictionError}</ErrorNotice>}
       {result && result.assessmentId === assessment?.id && <div className="notice success" role="status">Classe di appartenenza predetta: <strong>{result.label === 'PD' ? 'PD · Parkinson' : 'H · Controllo sano'}</strong></div>}
       {!assessment ? draft === null && <div className="empty">Nessun test disponibile. Aggiungi le misurazioni o importa un JSON per usare Predict.</div> : (
         <>
           <PredictionTimeline
             assessments={patient.assessments}
             selectedId={assessment.id}
-            onSelect={nextId => { setAssessmentId(nextId); setResult(null); setPredictionError(''); setPredictConsent(false); }}
-          />
-          <ConsentGate
-            id="predict-informed-consent"
-            checked={predictConsent}
-            disabled={predicting}
-            onChange={value => { setPredictConsent(value); setPredictionError(''); }}
+            onSelect={selectAssessment}
           />
           <div className="result-banner">
             <span className="result-icon"><FileHeart size={28} /></span>
             <div>
               <span className="eyebrow">
-                {assessment.predictedLabel
+                {isPredicted
                   ? 'CLASSE PREDETTA DAL MODELLO'
                   : assessment.referenceLabel
                     ? 'ETICHETTA NOTA DEL DATASET'
@@ -161,14 +172,14 @@ export default function PatientDetailPage({ id, onBack }) {
                     : 'Da classificare'}
               </h2>
               <p>
-                {assessment.predictedLabel
-                  ? `Modello: ${assessment.modelVersion} · ${date(assessment.predictedAt)}`
+                {isPredicted
+                  ? `Modello: ${assessment.modelVersion} · ${date(assessment.predictedAt)} · Test già classificato (per una nuova valutazione crea un nuovo test).`
                   : assessment.referenceLabel
-                    ? 'Riferimento importato: conferma il consenso e premi Predict per ottenere la classe dal modello.'
-                    : 'Conferma il consenso e premi Predict per classificare questo test.'}
+                    ? 'Riferimento importato: premi Predict per confermare il consenso GDPR e ottenere la classe dal modello.'
+                    : 'Premi Predict per confermare il consenso GDPR e classificare questo test.'}
               </p>
-              {assessment.predictedLabel && assessment.referenceLabel && <p>Etichetta di riferimento (training): {assessment.referenceLabel}</p>}
-              {assessment.feedbackKind && (
+              {isPredicted && assessment.referenceLabel && <p>Etichetta di riferimento (training): {assessment.referenceLabel}</p>}
+              {hasFeedback && (
                 <p>
                   Feedback: {assessment.feedbackKind === 'CONFIRMED' ? 'confermata' : 'corretta'}
                   {assessment.clinicalLabel ? ` → ${assessment.clinicalLabel}` : ''}
@@ -176,15 +187,63 @@ export default function PatientDetailPage({ id, onBack }) {
                 </p>
               )}
             </div>
-            <button className="button primary" disabled={predicting} onClick={() => predict(assessment)}>
-              {predicting ? 'Classificazione…' : 'Predict · classifica'}
-            </button>
+            {!isPredicted ? (
+              <button
+                type="button"
+                className="button primary"
+                disabled={predicting}
+                onClick={() => { setPredictConsent(false); setPredictionError(''); setPredictModalOpen(true); }}
+              >
+                {predicting ? 'Classificazione…' : 'Predict · classifica'}
+              </button>
+            ) : !hasFeedback ? (
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => setFeedbackModalOpen(true)}
+              >
+                Invia feedback clinico
+              </button>
+            ) : (
+              <Badge tone="green">Feedback registrato</Badge>
+            )}
           </div>
-          <ClinicalFeedbackPanel
-            patientId={id}
-            assessment={assessment}
-            onSaved={async saved => { setAssessmentId(saved.id); setResult(null); await refresh(); }}
-          />
+          <ClinicalFeedbackPanel key={assessment.id} assessment={assessment} />
+          {predictModalOpen && !isPredicted && (
+            <Modal
+              title="Conferma classificazione"
+              subtitle="La classificazione può essere eseguita una sola volta per questo test. Per rivalutare il paziente dovrai creare un nuovo test."
+              onClose={() => { if (!predicting) setPredictModalOpen(false); }}
+            >
+              <ConsentGate
+                id="predict-informed-consent"
+                checked={predictConsent}
+                disabled={predicting}
+                onChange={value => { setPredictConsent(value); setPredictionError(''); }}
+              />
+              <ErrorNotice title="Predizione non eseguita" onClose={() => setPredictionError('')}>{predictionError}</ErrorNotice>
+              <div className="modal-actions">
+                <button type="button" className="button secondary" disabled={predicting} onClick={() => setPredictModalOpen(false)}>Annulla</button>
+                <button type="button" className="button primary" disabled={predicting} onClick={() => predict(assessment)}>
+                  {predicting ? 'Classificazione…' : 'Conferma e classifica'}
+                </button>
+              </div>
+            </Modal>
+          )}
+          {feedbackModalOpen && isPredicted && !hasFeedback && (
+            <ClinicalFeedbackModal
+              key={assessment.id}
+              patientId={id}
+              assessment={assessment}
+              onClose={() => setFeedbackModalOpen(false)}
+              onSaved={async saved => {
+                setFeedbackModalOpen(false);
+                setAssessmentId(saved.id);
+                setResult(null);
+                await refresh();
+              }}
+            />
+          )}
           <section className="panel">
             <div className="panel-heading">
               <div><h2>Misurazioni grafomotorie</h2><p>Valori originali · nessuna imputazione nel frontend</p></div>
@@ -193,7 +252,7 @@ export default function PatientDetailPage({ id, onBack }) {
                 <select
                   value={assessment.id}
                   disabled={predicting}
-                  onChange={e => { setAssessmentId(e.target.value); setResult(null); setPredictionError(''); setPredictConsent(false); }}
+                  onChange={e => selectAssessment(e.target.value)}
                 >
                   {patient.assessments.map((a, i) => (
                     <option value={a.id} key={a.id}>Test {patient.assessments.length - i} · {date(a.createdAt)}</option>

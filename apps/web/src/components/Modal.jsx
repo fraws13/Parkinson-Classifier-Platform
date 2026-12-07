@@ -5,7 +5,7 @@ export default function Modal({ title, subtitle, onClose, children }) {
   useEffect(() => {
     const previous = document.activeElement;
     const dialog = document.querySelector('[role="dialog"]');
-    const focusable = () => [...dialog.querySelectorAll('button, input, select, [tabindex="0"]')].filter(e => !e.disabled);
+    const focusable = () => [...dialog.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]')].filter(e => !e.disabled);
     focusable()[0]?.focus();
     function key(event) {
       if (event.key === 'Escape') onClose();
