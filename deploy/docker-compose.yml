@@ -68,6 +68,17 @@ services:
       context: ..
       dockerfile: deploy/ml/Dockerfile
     image: parkinson-ml:mvp
+    environment:
+      MODEL_REGISTRY_DIR: /app/model_registry
+    volumes:
+      # Model Registry montato in sola lettura sul servizio online (minimo privilegio)
+      - model_registry:/app/model_registry:ro
+    # Online pool: risorse dedicate per garantire latenza <= 1s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 768M
     # Nessuna porta host: raggiungibile solo come http://ml:8000 dalla rete Compose
     expose:
       - '8000'
@@ -83,6 +94,34 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  # Batch pool isolato: Retraining Worker asincrono (RF-17 / SD-03)
+  retraining-worker:
+    build:
+      context: ..
+      dockerfile: deploy/retraining/Dockerfile
+    image: parkinson-retraining:mvp
+    env_file:
+      - ../apps/api/.env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      MODEL_REGISTRY_DIR: /app/model_registry
+      ML_RELOAD_URL: http://ml:8000/reload
+      RETRAIN_POLL_SECONDS: '5'
+    volumes:
+      # Scrittura controllata sul Model Registry condiviso
+      - model_registry:/app/model_registry:rw
+    # Batch pool isolato: limiti CPU/RAM separati per non interferire con il path online
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ml:
+        condition: service_healthy
 
   api:
     build:
@@ -139,4 +178,5 @@ services:
 volumes:
   parkinson_pg_data:
   parkinson_pg_replica_data:
+  model_registry:
 
