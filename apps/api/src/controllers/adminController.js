@@ -15,7 +15,7 @@ export function createAdminController(adminService, dashboardService) {
     async deleteDoctor(req, res) {
       const result = await adminService.deleteDoctor(req.params.id, req.user.id);
       if (result.error) return res.status(result.status).json({ error: result.error });
-      res.status(204).end();
+      res.status(result.status || 200).json({ mode: result.mode, message: result.message });
     },
     async listPatients(req, res) {
       res.json({ patients: await adminService.listPatients() });

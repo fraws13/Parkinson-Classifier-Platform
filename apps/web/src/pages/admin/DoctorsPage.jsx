@@ -37,9 +37,11 @@ export default function DoctorsPage() {
     setDeletePending(true);
     setDeleteError('');
     try {
-      await api(`/admin/doctors/${doctorToDelete.id}`, { method: 'DELETE' });
+      const result = await api(`/admin/doctors/${doctorToDelete.id}`, { method: 'DELETE' });
       setDoctorToDelete(null);
-      setSuccess('Medico eliminato.');
+      setSuccess(result?.message || (result?.mode === 'deactivated'
+        ? 'Medico disattivato: sessioni revocate.'
+        : 'Medico eliminato e sessioni revocate.'));
       await refresh();
     } catch (err) {
       setDeleteError(err.message);
@@ -70,7 +72,28 @@ export default function DoctorsPage() {
           </form>
         </Modal>
       )}
-      {doctorToDelete && <Modal title="Elimina medico" subtitle={`Eliminando ${doctorToDelete.name} verrà rimosso l’account e verranno revocate le sue sessioni.`} onClose={() => { if (!deletePending) setDoctorToDelete(null); }}><div className="notice error"><Trash2 size={18} /><span>L’operazione è consentita solo per medici senza pazienti assegnati e senza attività cliniche nello storico.</span></div><ErrorNotice inline onClose={() => setDeleteError('')}>{deleteError}</ErrorNotice><div className="modal-actions"><button type="button" className="button secondary" disabled={deletePending} onClick={() => setDoctorToDelete(null)}>Annulla</button><button type="button" className="button danger" disabled={deletePending} onClick={deleteDoctor}>{deletePending ? 'Eliminazione…' : 'Elimina medico'}</button></div></Modal>}
+      {doctorToDelete && (
+        <Modal
+          title="Rimuovi medico"
+          subtitle={`Prima trasferisci tutti i pazienti di ${doctorToDelete.name}. Poi l’account viene rimosso o disattivato e le sessioni vengono revocate subito.`}
+          onClose={() => { if (!deletePending) setDoctorToDelete(null); }}
+        >
+          <div className="notice error">
+            <Trash2 size={18} />
+            <span>
+              Obbligatorio: 0 pazienti assegnati. Se esiste storico audit l’account viene solo disattivato (niente login),
+              altrimenti viene eliminato. In entrambi i casi le sessioni attive vengono chiuse.
+            </span>
+          </div>
+          <ErrorNotice inline onClose={() => setDeleteError('')}>{deleteError}</ErrorNotice>
+          <div className="modal-actions">
+            <button type="button" className="button secondary" disabled={deletePending} onClick={() => setDoctorToDelete(null)}>Annulla</button>
+            <button type="button" className="button danger" disabled={deletePending} onClick={deleteDoctor}>
+              {deletePending ? 'Rimozione…' : 'Rimuovi e revoca sessioni'}
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

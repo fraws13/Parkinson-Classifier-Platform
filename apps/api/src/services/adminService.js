@@ -19,22 +19,55 @@ export function createAdminService(db) {
     },
     deleteDoctor(doctorId, actorId) {
       return db.$transaction(async tx => {
-        const doctor = await tx.user.findFirst({ where: { id: doctorId, role: 'DOCTOR' }, select: { id: true, name: true } });
+        const doctor = await tx.user.findFirst({
+          where: { id: doctorId, role: 'DOCTOR' },
+          select: { id: true, name: true, active: true },
+        });
         if (!doctor) return { status: 404, error: 'Medico non disponibile.' };
 
+        // Transfer obbligatorio: nessun paziente può restare intestato al medico rimosso.
         const patientCount = await tx.patient.count({ where: { doctorId } });
         if (patientCount > 0) {
-          return { status: 409, error: 'Il medico ha pazienti assegnati. Trasferisci prima tutte le assegnazioni.' };
+          return {
+            status: 409,
+            error: 'Trasferisci prima tutti i pazienti assegnati. Solo dopo puoi rimuovere il medico e revocare le sessioni.',
+          };
         }
+
+        // Revoca immediata di sessioni e sfide 2FA, prima di delete/deactivate.
+        await tx.session.deleteMany({ where: { userId: doctorId } });
+        await tx.totpChallenge.deleteMany({ where: { userId: doctorId } });
 
         const activityCount = await tx.auditLog.count({ where: { actorId: doctorId } });
         if (activityCount > 0) {
-          return { status: 409, error: 'Il medico ha attività nello storico e non può essere eliminato.' };
+          if (!doctor.active) {
+            return { status: 409, error: 'Il medico è già disattivato e le sessioni sono state revocate.' };
+          }
+          // Lo storico audit impedisce la DELETE fisica (FK Restrict): soft-deactivate + session revoke.
+          await tx.user.update({
+            where: { id: doctorId },
+            data: {
+              active: false,
+              totpEnabled: false,
+              totpSecret: null,
+              totpPendingSecret: null,
+            },
+          });
+          await tx.auditLog.create({ data: { actorId, action: 'DOCTOR_DEACTIVATED', targetId: doctorId } });
+          return {
+            status: 200,
+            mode: 'deactivated',
+            message: 'Medico disattivato: sessioni revocate. L’account resta per lo storico audit.',
+          };
         }
 
         await tx.user.delete({ where: { id: doctorId } });
         await tx.auditLog.create({ data: { actorId, action: 'DOCTOR_DELETED', targetId: doctorId } });
-        return { status: 204 };
+        return {
+          status: 200,
+          mode: 'deleted',
+          message: 'Medico eliminato e sessioni revocate.',
+        };
       });
     },
     listPatients() {

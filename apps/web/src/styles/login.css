@@ -15,6 +15,7 @@
 .login-card h2 { font-family: var(--display-font); font-size: 62px; line-height: 1; margin: 28px 0 12px; }
 .login-card > .muted { font-size: 11px; margin-bottom: 32px; }
 .login-card .button { margin-top: 28px; }
+.login-card .button.secondary { margin-top: 12px; }
 .login-disclaimer { display: flex; gap: 9px; font-size: 10px; color: var(--muted); line-height: 1.8; border-top: 1px solid var(--line-strong); margin-top: 32px; padding-top: 22px; }
 .login-disclaimer svg { flex-shrink: 0; }
 .login-form > small { font-size: 8px; letter-spacing: 1px; color: var(--muted); margin-top: 55px; }
