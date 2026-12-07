@@ -10,6 +10,7 @@ import { createAuthService } from './services/authService.js';
 import { createAdminService } from './services/adminService.js';
 import { createDashboardService } from './services/dashboardService.js';
 import { createClinicalService } from './services/clinicalService.js';
+import { createRetrainingService } from './services/retrainingService.js';
 import { createAuthController } from './controllers/authController.js';
 import { createAdminController } from './controllers/adminController.js';
 import { createClinicalController } from './controllers/clinicalController.js';
@@ -32,8 +33,9 @@ export function createApp({ db, telemetry = createTelemetry(), inference = creat
   const authService = createAuthService(db);
   const authenticated = createAuthenticated(authService);
   const authController = createAuthController(authService, { production });
-  const adminController = createAdminController(createAdminService(db), createDashboardService(db, telemetry));
-  const clinicalController = createClinicalController(createClinicalService(db, inference));
+  const retrainingService = createRetrainingService(db, inference);
+  const adminController = createAdminController(createAdminService(db), createDashboardService(db, telemetry), retrainingService);
+  const clinicalController = createClinicalController(createClinicalService(db, inference, retrainingService));
 
   app.use('/api', createHealthRoutes(db));
   app.use('/api/auth', createAuthRoutes(authController, authenticated));

@@ -11,3 +11,8 @@ export const patientTransfer = z.object({
   toDoctorId: z.string().min(1),
   expectedDoctorId: z.string().min(1),
 }).strict();
+
+export const retrainingPolicy = z.object({
+  minFeedbackCount: z.number().int().min(1).max(1000),
+  errorRateThreshold: z.number().gt(0).max(1),
+}).strict();

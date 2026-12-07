@@ -1,9 +1,21 @@
-import { newDoctor, patientTransfer } from '../validators/admin.js';
+import { newDoctor, patientTransfer, retrainingPolicy } from '../validators/admin.js';
 
-export function createAdminController(adminService, dashboardService) {
+export function createAdminController(adminService, dashboardService, retrainingService) {
   return {
     async dashboard(req, res) {
       res.json(await dashboardService.snapshot());
+    },
+    async retrainingStatus(req, res) {
+      res.json(await retrainingService.getGovernanceStatus());
+    },
+    async updateRetrainingPolicy(req, res) {
+      const result = await retrainingService.updatePolicy(retrainingPolicy.parse(req.body), req.user.id);
+      res.json(result);
+    },
+    async triggerRetraining(req, res) {
+      const result = await retrainingService.triggerManual(req.user.id);
+      if (result.error) return res.status(result.status).json({ error: result.error });
+      res.status(result.status).json({ job: result.job });
     },
     async listDoctors(req, res) {
       res.json({ doctors: await adminService.listDoctors() });

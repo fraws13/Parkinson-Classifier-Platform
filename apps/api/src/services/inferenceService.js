@@ -8,6 +8,20 @@ const resultSchema = z.object({
 
 export function createInferenceService(url = process.env.ML_API_URL || 'http://127.0.0.1:8000') {
   return {
+    async status() {
+      try {
+        const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(3000) });
+        if (!response.ok) return null;
+        const data = await response.json();
+        return {
+          modelLoaded: Boolean(data.model_loaded),
+          modelVersion: data.model_version || null,
+          modelFile: data.model_file || null,
+        };
+      } catch {
+        return null;
+      }
+    },
     async predict(features) {
       try {
         const response = await fetch(`${url}/predict`, {

@@ -106,3 +106,32 @@ model AuditLog {
 
   @@index([createdAt])
 }
+
+model RetrainingPolicy {
+  id                 String   @id @default("default")
+  minFeedbackCount   Int      @default(10)
+  errorRateThreshold Float    @default(0.6)
+  updatedAt          DateTime @updatedAt
+}
+
+model RetrainingJob {
+  id                   String    @id @default(cuid())
+  status               String
+  triggerReason        String
+  feedbackCount        Int
+  errorRate            Float
+  datasetSize          Int?
+  previousModelVersion String?
+  newModelVersion      String?
+  cvAccuracy           Float?
+  championAccuracy     Float?
+  championScore        Float?
+  challengerScore      Float?
+  promoted             Boolean?
+  errorMessage         String?
+  createdAt            DateTime  @default(now())
+  startedAt            DateTime?
+  finishedAt           DateTime?
+
+  @@index([status, createdAt])
+}
