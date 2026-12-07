@@ -25,9 +25,9 @@ export function createClinicalController(clinicalService) {
     },
     async predict(req, res) {
       predictRequest.parse(req.body ?? {});
-      const result = await clinicalService.predict(req.params.id, req.params.assessmentId, req.user.id);
-      if (!result) return res.status(404).json({ error: 'Test o paziente non disponibile: verifica l’assegnazione corrente.' });
-      res.json(result);
+      const outcome = await clinicalService.predict(req.params.id, req.params.assessmentId, req.user.id);
+      if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+      res.json(outcome.result);
     },
     async submitFeedback(req, res) {
       const result = await clinicalService.submitFeedback(

@@ -99,27 +99,42 @@ export function createClinicalService(db, inference) {
     },
     async predict(patientId, assessmentId, doctorId) {
       const assessment = await db.assessment.findFirst({ where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients } } });
-      if (!assessment) return null;
+      if (!assessment) return { status: 404, error: 'Test o paziente non disponibile: verifica l’assegnazione corrente.' };
+      if (assessment.predictedAt != null || assessment.prediction != null || assessment.predictedLabel != null) {
+        return { status: 409, error: 'Questo test è già stato classificato. Per una nuova valutazione crea un nuovo test.' };
+      }
       const features = decryptJson(assessment.features);
       const result = await inference.predict(features);
       return db.$transaction(async tx => {
-        // Recheck ownership in the same write transaction as result persistence.
+        // Recheck ownership and ensure the test was not classified concurrently.
         const updated = await tx.assessment.updateMany({
-          where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients } },
+          where: {
+            id: assessmentId,
+            patientId,
+            patient: { doctorId, ...operationalPatients },
+            predictedAt: null,
+            prediction: null,
+            predictedLabel: null,
+          },
           data: {
             prediction: result.prediction,
             predictedLabel: result.label,
             modelVersion: result.model_version,
             predictedAt: new Date(),
-            feedbackKind: null,
-            clinicalLabel: null,
-            feedbackNote: null,
-            feedbackAt: null,
           },
         });
-        if (!updated.count) return null;
+        if (!updated.count) {
+          const current = await tx.assessment.findFirst({
+            where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients } },
+            select: { predictedAt: true, prediction: true, predictedLabel: true },
+          });
+          if (current && (current.predictedAt != null || current.prediction != null || current.predictedLabel != null)) {
+            return { status: 409, error: 'Questo test è già stato classificato. Per una nuova valutazione crea un nuovo test.' };
+          }
+          return { status: 404, error: 'Test o paziente non disponibile: verifica l’assegnazione corrente.' };
+        }
         await tx.auditLog.create({ data: { actorId: doctorId, action: 'PREDICTION_CREATED', targetId: patientId } });
-        return { prediction: result.prediction, label: result.label, model_version: result.model_version };
+        return { status: 200, result: { prediction: result.prediction, label: result.label, model_version: result.model_version } };
       });
     },
     submitFeedback(patientId, assessmentId, body, doctorId) {
@@ -131,6 +146,9 @@ export function createClinicalService(db, inference) {
         if (!assessment.predictedLabel || assessment.prediction == null) {
           return { status: 409, error: 'Esegui prima una predizione: il feedback richiede un report classificato.' };
         }
+        if (assessment.feedbackKind || assessment.feedbackAt) {
+          return { status: 409, error: 'Il feedback clinico per questo test è già stato registrato e non può essere modificato. Per una nuova valutazione crea un nuovo test.' };
+        }
 
         const clinicalLabel = body.kind === 'CONFIRMED' ? assessment.predictedLabel : body.clinicalLabel;
         if (body.kind === 'CORRECTED' && clinicalLabel === assessment.predictedLabel) {
@@ -138,7 +156,14 @@ export function createClinicalService(db, inference) {
         }
 
         const updated = await tx.assessment.updateMany({
-          where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients }, predictedAt: assessment.predictedAt },
+          where: {
+            id: assessmentId,
+            patientId,
+            patient: { doctorId, ...operationalPatients },
+            predictedAt: assessment.predictedAt,
+            feedbackKind: null,
+            feedbackAt: null,
+          },
           data: {
             feedbackKind: body.kind,
             clinicalLabel,
@@ -146,7 +171,7 @@ export function createClinicalService(db, inference) {
             feedbackAt: new Date(),
           },
         });
-        if (!updated.count) return { status: 409, error: 'La predizione è cambiata: aggiorna la pagina e riprova.' };
+        if (!updated.count) return { status: 409, error: 'Il feedback clinico per questo test è già stato registrato oppure lo stato è cambiato.' };
 
         await tx.auditLog.create({
           data: {

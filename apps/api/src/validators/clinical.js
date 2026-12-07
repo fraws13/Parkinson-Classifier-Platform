@@ -34,4 +34,11 @@ export const clinicalFeedback = z.object({
       message: 'Specifica la classe clinica corretta (H o PD).',
     });
   }
+  if (value.kind === 'CORRECTED' && !value.note) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['note'],
+      message: 'In correzione manuale la nota clinica è obbligatoria.',
+    });
+  }
 });
