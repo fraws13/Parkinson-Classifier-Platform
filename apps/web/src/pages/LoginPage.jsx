@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, CircleHelp, HeartPulse, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Brain, CircleHelp, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 import Badge from '../components/Badge';
 import ErrorNotice from '../components/ErrorNotice';
@@ -59,7 +59,7 @@ export default function LoginPage({ onLogin }) {
   return (
     <div className="login-page">
       <section className="login-story">
-        <div className="brand"><span className="brand-mark"><HeartPulse /></span><span>parkinson<span className="brand-dot">.</span></span></div>
+        <div className="brand"><span className="brand-mark"><Brain /></span><span>parkinson<span className="brand-dot">.</span></span></div>
         <div>
           <div className="eyebrow">CLINICAL DECISION SUPPORT</div>
           <h1>Parkinson’s<br />disease<br /><span>classification.</span></h1>

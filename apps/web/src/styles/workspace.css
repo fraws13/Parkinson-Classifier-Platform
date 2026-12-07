@@ -73,6 +73,35 @@
 .page-footer { display: flex; justify-content: space-between; gap: 20px; border-top: 1px solid var(--line-strong); margin-top: 34px; padding: 23px 0; color: var(--muted); font-size: 9px; }
 .clinical-stats { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .back-button { margin-bottom: 18px; }
+.governance-panel { margin-top: 24px; }
+.governance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; border-top: 1px solid var(--line); align-items: stretch; }
+.governance-block { padding: 8px 0 20px; min-width: 0; display: flex; flex-direction: column; }
+.governance-jobs-col { padding-top: 14px; }
+.governance-jobs { flex: 1; max-height: none; display: flex; flex-direction: column; gap: 12px; padding: 0 24px 0 0; }
+.policy-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; margin: 18px 24px 0; }
+.policy-form label { margin: 0; }
+.governance-block .notice { margin: 14px 24px 0; }
+.retrain-manual-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 16px 24px 0; padding: 14px 16px; border: 1px solid var(--line-strong); background: #fcf8f8; }
+.retrain-manual-row strong { font-size: 11px; color: var(--graphite); }
+.job-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.retrain-job-card { flex: 1; display: flex; flex-direction: column; padding: 18px; border: 1px solid var(--line-strong); background: #fff; border-radius: 2px; }
+.retrain-job-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.retrain-job-head small { font-size: 9px; color: var(--muted); }
+.retrain-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.retrain-compare-col { padding: 12px; border: 1px solid var(--line); background: #fcf8f8; border-radius: 2px; min-width: 0; }
+.retrain-compare-col.is-promoted { background: #edf3ec; border-color: #c5d6c2; }
+.retrain-compare-col .eyebrow { display: block; font-size: 8px; margin-bottom: 6px; }
+.retrain-model-id { display: block; font-size: 13px; color: var(--graphite); overflow-wrap: anywhere; margin-bottom: 2px; }
+.retrain-model-code { display: block; font-size: 9px; color: var(--muted); overflow-wrap: anywhere; margin-bottom: 10px; }
+.retrain-metric { display: flex; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--muted); padding-top: 6px; border-top: 1px solid var(--line); }
+.retrain-metric strong { color: var(--graphite); }
+.retrain-delta { font-style: normal; font-size: 9px; color: var(--muted); font-weight: 600; }
+.retrain-delta.pos { color: #3f6339; }
+.retrain-job-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 10px; color: var(--muted); margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.retrain-job-meta strong { color: var(--graphite); }
+.retrain-explanation { margin-top: auto; padding: 12px 14px; border-left: 3px solid var(--graphite); background: #f5efef; font-size: 10px; line-height: 1.65; color: #544c4c; }
+.retrain-explanation.is-ok { border-left-color: #3f6339; background: #edf3ec; color: #365231; }
+.retrain-explanation.is-err { border-left-color: #a34944; background: #fbeceb; color: #8d302b; }
 
 @media (max-width:1150px) {
   .sidebar { width: 213px; padding-left: 16px; padding-right: 16px; }

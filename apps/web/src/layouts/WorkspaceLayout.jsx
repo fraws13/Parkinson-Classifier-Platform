@@ -1,4 +1,4 @@
-import { ArrowDownUp, ChevronRight, HeartPulse, KeyRound, LayoutDashboard, LogOut, ShieldCheck, Stethoscope, Users } from 'lucide-react';
+import { ArrowDownUp, Brain, ChevronRight, KeyRound, LayoutDashboard, LogOut, ShieldCheck, Stethoscope, Users } from 'lucide-react';
 
 export default function WorkspaceLayout({ user, page, onNavigate, onLogout, children }) {
   const isAdmin = user.role === 'ADMIN';
@@ -20,7 +20,7 @@ export default function WorkspaceLayout({ user, page, onNavigate, onLogout, chil
   return (
     <div className="workspace">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark"><HeartPulse /></span><span>parkinson<span className="brand-dot">.</span></span></div>
+        <div className="brand"><span className="brand-mark"><Brain /></span><span>parkinson<span className="brand-dot">.</span></span></div>
         <div className="workspace-label">CLINICAL WORKSPACE</div>
         <div className="role-tag"><ShieldCheck size={14} /> {isAdmin ? 'Amministrazione' : 'Area medico'}</div>
         <nav aria-label="Navigazione principale">
