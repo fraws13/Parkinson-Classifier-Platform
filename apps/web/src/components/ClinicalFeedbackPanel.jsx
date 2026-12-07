@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, PencilLine } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, PencilLine, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 import ErrorNotice from './ErrorNotice';
 import Modal from './Modal';
@@ -11,17 +11,23 @@ function classLabel(value) {
   return value || '—';
 }
 
-export function ClinicalFeedbackModal({ patientId, assessment, onSaved, onClose }) {
+export function ClinicalFeedbackModal({ patientId, assessment, pendingPrediction, onSaved, onCancel }) {
+  const predictedLabel = pendingPrediction?.label || assessment?.predictedLabel;
+  const modelVersion = pendingPrediction?.model_version || assessment?.modelVersion;
+  const predictedAt = pendingPrediction?.predicted_at || assessment?.predictedAt;
+  const isPending = Boolean(pendingPrediction?.pending_token);
+
   const [kind, setKind] = useState('CONFIRMED');
-  const opposite = assessment.predictedLabel === 'PD' ? 'H' : 'PD';
+  const opposite = predictedLabel === 'PD' ? 'H' : 'PD';
   const [clinicalLabel, setClinicalLabel] = useState(opposite);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  if (!assessment?.predictedLabel || assessment.feedbackKind) return null;
+  if (!predictedLabel || assessment?.feedbackKind) return null;
 
   const isCorrected = kind === 'CORRECTED';
+  const isPd = predictedLabel === 'PD';
 
   function selectKind(nextKind) {
     if (saving) return;
@@ -45,6 +51,7 @@ export function ClinicalFeedbackModal({ patientId, assessment, onSaved, onClose 
         kind,
         note: trimmedNote || undefined,
         ...(isCorrected ? { clinicalLabel } : {}),
+        ...(isPending ? { pendingToken: pendingPrediction.pending_token } : {}),
       };
       const result = await api(`/clinical/patients/${patientId}/assessments/${assessment.id}/feedback`, {
         method: 'POST',
@@ -60,13 +67,31 @@ export function ClinicalFeedbackModal({ patientId, assessment, onSaved, onClose 
 
   return (
     <Modal
-      title="Feedback clinico"
-      subtitle="Conferma o correggi la classe predetta. Il feedback per questo test è univoco e non modificabile dopo il salvataggio (RF-11)."
-      onClose={() => { if (!saving) onClose(); }}
+      title="Esito predizione & Feedback clinico"
+      subtitle="Il feedback clinico è obbligatorio per completare e salvare questo test. Se aggiorni la pagina o annulli, la predizione non verrà registrata."
+      dismissible={false}
     >
+      <div className={`prediction-result-card ${isPd ? 'is-pd' : 'is-healthy'}`} role="status">
+        <span className="prediction-result-icon">
+          {isPd ? <AlertTriangle size={24} /> : <ShieldCheck size={24} />}
+        </span>
+        <div>
+          <span className="eyebrow">ESITO CLASSIFICAZIONE DEL MODELLO</span>
+          <strong>{classLabel(predictedLabel)}</strong>
+          <p>
+            {isPd
+              ? 'Il modello ha rilevato pattern compatibili con malattia di Parkinson (classe PD).'
+              : 'Il modello ha classificato il test come soggetto sano di controllo (classe H).'}
+          </p>
+          <small>
+            Modello: {modelVersion || '—'}{predictedAt ? ` · ${date(predictedAt)}` : ''}
+          </small>
+        </div>
+      </div>
+
       <form className="feedback-modal-form" onSubmit={submit}>
         <div className="feedback-slide-group">
-          <span className="feedback-slide-heading">Esito valutazione clinica</span>
+          <span className="feedback-slide-heading">Esito valutazione clinica (obbligatorio)</span>
           <div
             className={`feedback-segmented ${isCorrected ? 'is-corrected' : ''}`}
             role="radiogroup"
@@ -82,7 +107,7 @@ export function ClinicalFeedbackModal({ patientId, assessment, onSaved, onClose 
               onClick={() => selectKind('CONFIRMED')}
             >
               <CheckCircle2 size={15} />
-              <span>Conferma ({assessment.predictedLabel})</span>
+              <span>Conferma ({predictedLabel})</span>
             </button>
             <button
               type="button"
@@ -98,8 +123,8 @@ export function ClinicalFeedbackModal({ patientId, assessment, onSaved, onClose 
           </div>
           <p className="feedback-slide-hint">
             {isCorrected
-              ? `Modalità correzione: sostituisci ${classLabel(assessment.predictedLabel)} con la classe clinica corretta e inserisci una motivazione obbligatoria.`
-              : `Modalità conferma: approvi la classificazione del modello (${classLabel(assessment.predictedLabel)}).`}
+              ? `Modalità correzione: sostituisci ${classLabel(predictedLabel)} con la classe clinica corretta e inserisci una motivazione obbligatoria.`
+              : `Modalità conferma: approvi la classificazione del modello (${classLabel(predictedLabel)}).`}
           </p>
         </div>
         {isCorrected && (
@@ -125,7 +150,9 @@ export function ClinicalFeedbackModal({ patientId, assessment, onSaved, onClose 
         </label>
         <ErrorNotice title="Feedback non salvato" onClose={() => setError('')}>{error}</ErrorNotice>
         <div className="modal-actions">
-          <button type="button" className="button secondary" disabled={saving} onClick={onClose}>Annulla</button>
+          <button type="button" className="button secondary" disabled={saving} onClick={onCancel}>
+            {isPending ? 'Annulla predizione' : 'Chiudi'}
+          </button>
           <button className="button primary" disabled={saving}>
             {saving ? 'Salvataggio…' : (isCorrected ? 'Salva correzione' : 'Conferma predizione')}
           </button>

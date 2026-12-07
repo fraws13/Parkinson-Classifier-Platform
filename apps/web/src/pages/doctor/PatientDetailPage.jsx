@@ -29,6 +29,7 @@ export default function PatientDetailPage({ id, onBack }) {
   const [result, setResult] = useState(null);
   const [predictConsent, setPredictConsent] = useState(false);
   const [predictModalOpen, setPredictModalOpen] = useState(false);
+  const [pendingPrediction, setPendingPrediction] = useState(null);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
 
   function closeDraft() {
@@ -42,6 +43,7 @@ export default function PatientDetailPage({ id, onBack }) {
     setPredictionError('');
     setPredictConsent(false);
     setPredictModalOpen(false);
+    setPendingPrediction(null);
     setFeedbackModalOpen(false);
   }
 
@@ -70,26 +72,33 @@ export default function PatientDetailPage({ id, onBack }) {
     }
   }
 
-  async function predict(assessment) {
-    if (!assessment || assessment.predictedLabel || predicting) return;
+  async function runPrediction(assessmentIdToPredict) {
     setPredictionError('');
     setResult(null);
+    setPredicting(true);
+    try {
+      const response = await api(`/clinical/patients/${id}/assessments/${assessmentIdToPredict}/predict`, {
+        method: 'POST',
+        body: JSON.stringify({ informedConsent: true }),
+      });
+      setPredictModalOpen(false);
+      setPredictConsent(false);
+      setPendingPrediction({ ...response, assessmentId: assessmentIdToPredict });
+      setFeedbackModalOpen(true);
+    } catch (err) {
+      setPredictionError(err.message);
+    } finally {
+      setPredicting(false);
+    }
+  }
+
+  async function predict(assessment) {
+    if (!assessment || assessment.predictedLabel || predicting) return;
     if (!predictConsent) {
       setPredictionError(CONSENT_REQUIRED_MESSAGE);
       return;
     }
-    setPredicting(true);
-    try {
-      const response = await api(`/clinical/patients/${id}/assessments/${assessment.id}/predict`, {
-        method: 'POST',
-        body: JSON.stringify({ informedConsent: true }),
-      });
-      setResult({ ...response, assessmentId: assessment.id });
-      setPredictModalOpen(false);
-      setPredictConsent(false);
-      await refresh();
-    } catch (err) { setPredictionError(err.message); }
-    finally { setPredicting(false); }
+    await runPrediction(assessment.id);
   }
 
   if (error) {
@@ -142,7 +151,12 @@ export default function PatientDetailPage({ id, onBack }) {
           saving={savingAssessment}
           onSavingChange={setSavingAssessment}
           onCancel={closeDraft}
-          onSaved={async saved => { closeDraft(); selectAssessment(saved.id); await refresh(); }}
+          onSaved={async saved => {
+            closeDraft();
+            selectAssessment(saved.id);
+            await refresh();
+            await runPrediction(saved.id);
+          }}
         />
       )}
       {!predictModalOpen && <ErrorNotice title="Predizione non eseguita" onClose={() => setPredictionError('')}>{predictionError}</ErrorNotice>}
@@ -230,16 +244,21 @@ export default function PatientDetailPage({ id, onBack }) {
               </div>
             </Modal>
           )}
-          {feedbackModalOpen && isPredicted && !hasFeedback && (
+          {feedbackModalOpen && ((pendingPrediction && pendingPrediction.assessmentId === assessment.id) || (isPredicted && !hasFeedback)) && (
             <ClinicalFeedbackModal
-              key={assessment.id}
+              key={`${assessment.id}-${pendingPrediction?.pending_token || 'saved'}`}
               patientId={id}
               assessment={assessment}
-              onClose={() => setFeedbackModalOpen(false)}
+              pendingPrediction={pendingPrediction?.assessmentId === assessment.id ? pendingPrediction : null}
+              onCancel={() => {
+                setFeedbackModalOpen(false);
+                setPendingPrediction(null);
+              }}
               onSaved={async saved => {
                 setFeedbackModalOpen(false);
+                setPendingPrediction(null);
                 setAssessmentId(saved.id);
-                setResult(null);
+                setResult({ label: saved.predictedLabel, assessmentId: saved.id });
                 await refresh();
               }}
             />

@@ -66,7 +66,7 @@ function createMockDb(initialAssessments) {
   };
 }
 
-test('predict succeeds once and rejects re-execution with 409', async () => {
+test('predict without feedback leaves test uncommitted (cancelled on refresh), then atomic feedback locks test', async () => {
   let inferenceCalls = 0;
   const { db, assessments } = createMockDb([
     {
@@ -92,29 +92,48 @@ test('predict succeeds once and rejects re-execution with 409', async () => {
     },
   });
 
-  const first = await service.predict('pat-1', 'ass-1', 'doc-1');
-  assert.equal(first.status, 200);
-  assert.equal(first.result.label, 'PD');
+  // First predict returns pending token without persisting to DB yet
+  const pending = await service.predict('pat-1', 'ass-1', 'doc-1');
+  assert.equal(pending.status, 200);
+  assert.equal(pending.result.label, 'PD');
+  assert.ok(pending.result.pending_token);
+  assert.equal(assessments.get('ass-1').predictedLabel, null);
+
+  // Submitting mandatory feedback commits both prediction and feedback atomically
+  const saved = await service.submitFeedback('pat-1', 'ass-1', {
+    kind: 'CONFIRMED',
+    note: 'Coerente',
+    pendingToken: pending.result.pending_token,
+  }, 'doc-1');
+  assert.equal(saved.status, 200);
+  assert.equal(saved.assessment.predictedLabel, 'PD');
+  assert.equal(saved.assessment.feedbackKind, 'CONFIRMED');
+
+  // Re-predicting or re-submitting feedback on finalized test returns 409
+  const secondPredict = await service.predict('pat-1', 'ass-1', 'doc-1');
+  assert.equal(secondPredict.status, 409);
   assert.equal(inferenceCalls, 1);
 
-  const second = await service.predict('pat-1', 'ass-1', 'doc-1');
-  assert.equal(second.status, 409);
-  assert.equal(inferenceCalls, 1);
-  assert.equal(assessments.get('ass-1').predictedLabel, 'PD');
+  const secondFeedback = await service.submitFeedback('pat-1', 'ass-1', {
+    kind: 'CORRECTED',
+    clinicalLabel: 'H',
+    note: 'Cambio idea',
+  }, 'doc-1');
+  assert.equal(secondFeedback.status, 409);
+  assert.equal(assessments.get('ass-1').feedbackKind, 'CONFIRMED');
 });
 
-test('submitFeedback succeeds once and rejects modifications with 409', async () => {
-  const predictedAt = new Date('2026-12-07T10:00:00.000Z');
-  const { db, assessments } = createMockDb([
+test('tampered pending token is rejected with 400', async () => {
+  const { db } = createMockDb([
     {
       id: 'ass-1',
       patientId: 'pat-1',
       doctorId: 'doc-1',
       features: encryptJson({ t1_duration_ms: 1000 }),
-      prediction: 1,
-      predictedLabel: 'PD',
-      modelVersion: 'svm_v1',
-      predictedAt,
+      prediction: null,
+      predictedLabel: null,
+      modelVersion: null,
+      predictedAt: null,
       feedbackKind: null,
       clinicalLabel: null,
       feedbackNote: null,
@@ -123,16 +142,11 @@ test('submitFeedback succeeds once and rejects modifications with 409', async ()
   ]);
 
   const service = createClinicalService(db, { predict: async () => { throw new Error('unexpected'); } });
-
-  const first = await service.submitFeedback('pat-1', 'ass-1', { kind: 'CONFIRMED', note: 'Coerente' }, 'doc-1');
-  assert.equal(first.status, 200);
-  assert.equal(first.assessment.feedbackKind, 'CONFIRMED');
-  assert.equal(first.assessment.clinicalLabel, 'PD');
-
-  const second = await service.submitFeedback('pat-1', 'ass-1', { kind: 'CORRECTED', clinicalLabel: 'H', note: 'Cambio idea' }, 'doc-1');
-  assert.equal(second.status, 409);
-  assert.equal(assessments.get('ass-1').feedbackKind, 'CONFIRMED');
-  assert.equal(assessments.get('ass-1').clinicalLabel, 'PD');
+  const res = await service.submitFeedback('pat-1', 'ass-1', {
+    kind: 'CONFIRMED',
+    pendingToken: 'forged.tokenvalue12345',
+  }, 'doc-1');
+  assert.equal(res.status, 400);
 });
 
 test('second assessment on same patient can be classified and reviewed independently', async () => {
@@ -177,7 +191,12 @@ test('second assessment on same patient can be classified and reviewed independe
   assert.equal(pred2.status, 200);
   assert.equal(pred2.result.label, 'H');
 
-  const fb2 = await service.submitFeedback('pat-1', 'ass-2', { kind: 'CORRECTED', clinicalLabel: 'PD' }, 'doc-1');
+  const fb2 = await service.submitFeedback('pat-1', 'ass-2', {
+    kind: 'CORRECTED',
+    clinicalLabel: 'PD',
+    note: 'Segni motori evidenti',
+    pendingToken: pred2.result.pending_token,
+  }, 'doc-1');
   assert.equal(fb2.status, 200);
   assert.equal(fb2.assessment.feedbackKind, 'CORRECTED');
   assert.equal(fb2.assessment.clinicalLabel, 'PD');

@@ -26,6 +26,7 @@ export const clinicalFeedback = z.object({
   kind: z.enum(['CONFIRMED', 'CORRECTED']),
   clinicalLabel: z.enum(['H', 'PD']).optional(),
   note: z.string().trim().max(500).optional(),
+  pendingToken: z.string().min(10).max(2048).optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.kind === 'CORRECTED' && !value.clinicalLabel) {
     ctx.addIssue({
