@@ -13,6 +13,9 @@ __pycache__/
 !apps/api/.env.example
 !deploy/.env.example
 deploy/nginx/certs/
+*.db
+*.db-shm
+*.db-wal
 
 # IDE / OS
 .idea/

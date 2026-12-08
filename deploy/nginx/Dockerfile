@@ -1,5 +1,5 @@
 # Edge reverse proxy: TLS termination + rate limiting (RF-22)
-FROM nginx:1.27-alpine
+FROM nginx:1.30.8-alpine
 
 RUN apk add --no-cache openssl \
   && mkdir -p /etc/nginx/certs \

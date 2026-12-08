@@ -20,9 +20,17 @@ import { createClinicalRoutes } from './routes/clinicalRoutes.js';
 import { createHealthRoutes } from './routes/healthRoutes.js';
 import { createInferenceService } from './services/inferenceService.js';
 
-export function createApp({ db, telemetry = createTelemetry(), inference = createInferenceService(), appOrigin = process.env.APP_ORIGIN || 'http://localhost:5173', production = process.env.NODE_ENV === 'production' }) {
+export function createApp({
+  db,
+  telemetry = createTelemetry(),
+  inference = createInferenceService(),
+  appOrigin = process.env.APP_ORIGIN || 'http://localhost:5173',
+  production = process.env.NODE_ENV === 'production',
+  trustProxy = process.env.TRUST_PROXY === '1' ? 1 : (production ? 1 : false),
+}) {
   const app = express();
   app.disable('x-powered-by');
+  if (trustProxy) app.set('trust proxy', trustProxy);
   app.use(helmet());
   app.use(cookieParser());
   app.use('/api', observeApi(telemetry));
