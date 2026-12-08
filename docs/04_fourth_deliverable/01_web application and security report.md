@@ -19,39 +19,46 @@ Every microservice described in the following sections (Frontend UI, Clinical Co
 
 The Docker Compose stack (`deploy/docker-compose.yml`) decomposes the system into **6 single-responsibility containers** with explicit CPU and RAM resource limits physically isolating synchronous clinical traffic from batch model retraining:
 
-```text
-Browser (Doctor / Admin)
-   |
-   | HTTPS :443 (NGINX 1.30.8-alpine + mkcert local CA, HTTP :80 -> 301, rate limit, max 64k)
-   v
-[1] nginx  (parkinson-nginx:mvp)  --- sole host-exposed web entry point (:80, :443)
-   |
-   | Internal Compose HTTP (X-Forwarded-For -> trust proxy 1 hop)
-   v
-[2] api    (parkinson-api:mvp)    --- Node/Express (NODE_ENV=production) + static React UI (:3001)
-   |                                  RBAC · Ownership · TOTP 2FA · AES-256-GCM · HMAC pending token
-   |
-   +--> Prisma (pg adapter) --------> [5] postgres 16.16 (127.0.0.1:5432, Primary R/W, WAL streaming)
-   |                                        |
-   |                                        +--> streaming --> [6] postgres-replica 16.16 (127.0.0.1:5433, RO)
-   |
-   +--> Internal HTTP (:8000) ------> [3] ml (parkinson-ml:mvp)  [Online Pool: 1.0 CPU / 768M]
-                                            |  Stateless FastAPI · /predict · /reload (in-RAM hot-swap)
-                                            |  mount :ro (read-only, least privilege)
-                                            v
-                                     [ volume: model_registry ]  (active.json + *.joblib · zero patient IDs)
-                                            ^
-                                            |  mount :rw (controlled write access)
-                                      [4] retraining-worker (parkinson-retraining:mvp) [Batch Pool: 1.0 CPU / 1G]
-                                            |  polls PG16 RetrainingJob · AES-256-GCM decrypt in RAM only
-                                            |  5-Fold CV · Champion-Challenger · POST http://ml:8000/reload
-                                            +--> reads encrypted PG16 only (zero CSVs in image)
+```mermaid
+flowchart TD
+  Browser["Browser (Doctor / Admin)"]
+
+  subgraph EDGE["Public Perimeter (:80, :443)"]
+    Nginx["(1) nginx - NGINX 1.30.8-alpine · TLS 1.2/1.3 (mkcert) · Rate Limit"]
+  end
+
+  subgraph ONLINE["Online Pool (Internal Network)"]
+    API["(2) api - Node/Express + React UI (:3001) · RBAC · TOTP · AES-256-GCM · HMAC"]
+    ML["(3) ml - FastAPI Inference (:8000) · /predict & /reload · 1.0 CPU / 768M"]
+  end
+
+  subgraph BATCH["Batch Pool (Isolated Compute)"]
+    Worker["(4) retraining-worker - 5-Fold CV & Champion-Challenger · RAM Decrypt · 1.0 CPU / 1G"]
+  end
+
+  subgraph DATA["Persistence & Model Registry"]
+    PG[("(5) postgres 16.16 Primary R/W (127.0.0.1:5432)")]
+    PGRep[("(6) postgres-replica 16.16 RO (127.0.0.1:5433)")]
+    Registry[("model_registry volume (active.json + *.joblib · zero IDs)")]
+  end
+
+  Browser -->|"HTTPS :443 (:80 -> 301, max 64k)"| Nginx
+  Nginx -->|"HTTP (trust proxy 1 hop)"| API
+  API -->|"HTTP :8000 /predict"| ML
+  API -->|"Prisma (pg)"| PG
+  PG -->|"WAL streaming"| PGRep
+  ML -.->|"mount :ro"| Registry
+  Worker -->|"reads encrypted PG16"| PG
+  Worker -->|"mount :rw (publish)"| Registry
+  Worker -.->|"POST /reload (hot-swap)"| ML
 ```
+
+
 
 Trust boundaries and least-privilege isolation:
 
 - **Single application entry point**: only `nginx` publishes web ports on the host (`80`, `443`); `api` (`3001`) and `ml` (`8000`) use `expose` exclusively on the internal Compose network, while PostgreSQL binds `5432`/`5433` strictly to the host loopback interface (`127.0.0.1`) for local administrative tooling.
-- **Least-privilege shared `model_registry` volume**: mounted read-only (`:ro`) on `ml` and read-write (`:rw`) solely on `retraining-worker`; it stores only versioned `.joblib` bundles and the `active.json` pointer, with **zero patient identifiers**.
+- **Least-privilege shared** `model_registry` **volume**: mounted read-only (`:ro`) on `ml` and read-write (`:rw`) solely on `retraining-worker`; it stores only versioned `.joblib` bundles and the `active.json` pointer, with **zero patient identifiers**.
 - **Physical Resource Pooling**: `ml` runs under dedicated online quotas (`cpus: '1.0'`, `memory: 768M`) decoupled from `retraining-worker` (`cpus: '1.0'`, `memory: 1G`), preventing noisy-neighbor CPU/RAM contention during cross-validation.
 - **Data-free container images**: `X_train.csv` and `y_train.csv` (`data/` and `PaHaW/`) are excluded via `.dockerignore` and never copied into `deploy/retraining/Dockerfile`; the worker queries encrypted records directly from PostgreSQL and decrypts them strictly in RAM.
 
@@ -128,7 +135,11 @@ examples/
   manual-patient-test-example.json
 ```
 
+
+
 ## 4. Frontend implementation
+
+
 
 ### 4.1 Authentication and workspace layout
 
@@ -145,6 +156,8 @@ The workspace provides:
 - session logout;
 - responsive layout;
 - explicit notices identifying demo data and uncertified SLA targets.
+
+
 
 ### 4.2 Administrator pages
 
@@ -193,6 +206,8 @@ From the **Account** page, both roles can:
 - change their password (minimum 12 characters) with forced revocation of all active sessions, requiring re-authentication upon completion;
 - enroll in optional TOTP 2FA (Authenticator QR code, secret displayed in plaintext only during enrollment, confirmed via a 6-digit code); the TOTP secret is encrypted at rest with AES-256-GCM, turning subsequent logins into a two-step flow;
 - disable 2FA by supplying both the current password and a valid TOTP code.
+
+
 
 ### 4.5 Visual theme
 
@@ -267,13 +282,13 @@ Doctor UI                    Node Clinical Core                     Python ML   
    |<-- 200 Committed Assessment ----|                                  |                      |
 ```
 
-1. **Phase 1 — Uncommitted pending prediction (`POST /api/clinical/patients/:patientId/assessments/:assessmentId/predict`, requiring `informedConsent: true`)**:
-   - Node validates the doctor's session, current patient ownership, the GDPR consent Hard Gate, and verifies that `assessment.predictedLabel` is `null` (returning **`409 Conflict`** if already classified, requiring a new assessment for any subsequent evaluation).
-   - Node calls the internal Python endpoint `ml:8000/predict` (which validates all 63 feature keys and runs the in-RAM pipeline; if the model is unavailable, it returns `503` without fabricating stub predictions), re-verifies ownership, and **withholds writing to PostgreSQL**.
-   - Node returns `{ prediction, label, model_version, predicted_at, pending_token }`, where `pending_token` (`apps/api/src/security/pendingPrediction.js`) is signed with **HMAC-SHA256** (key derived from `FIELD_ENCRYPTION_KEY`, `TTL = 30 minutes`, verified in constant time via `timingSafeEqual`) and bound to `(patientId, assessmentId, doctorId, prediction, label, modelVersion, predictedAt)`. If the doctor refreshes the browser or cancels before submitting feedback, zero incomplete prediction state is persisted in PostgreSQL.
-2. **Phase 2 — Mandatory clinical validation and atomic commit (`POST .../feedback`)**:
-   - The UI opens a non-dismissible modal (`dismissible={false}`, disabling backdrop clicks and `Escape`) featuring a segmented toggle (`Confirm` / `Correct manually`). When `CORRECTED` is selected, Zod validation (`apps/api/src/validators/clinical.js`) enforces the opposite `clinicalLabel` (`H` ↔ `PD`) and a **mandatory clinical motivation note** (non-empty, max 500 characters).
-   - Upon verifying the HMAC signature, token expiration, and exact `(patientId, assessmentId, doctorId)` binding, Node executes a single PostgreSQL transaction that performs a fail-closed ownership recheck, runs a conditional `updateMany` guarded by `predictedAt: null, feedbackAt: null` (`409 Conflict` on duplicate or concurrent submissions), persists both prediction and immutable feedback fields together, appends `PREDICTION_CREATED` and `PREDICTION_CONFIRMED` / `PREDICTION_CORRECTED` audit logs, and evaluates automatic retraining thresholds (`retraining.evaluateAndTrigger`).
+1. **Phase 1 — Uncommitted pending prediction (**`POST /api/clinical/patients/:patientId/assessments/:assessmentId/predict`**, requiring** `informedConsent: true`**)**:
+  - Node validates the doctor's session, current patient ownership, the GDPR consent Hard Gate, and verifies that `assessment.predictedLabel` is `null` (returning `409 Conflict` if already classified, requiring a new assessment for any subsequent evaluation).
+  - Node calls the internal Python endpoint `ml:8000/predict` (which validates all 63 feature keys and runs the in-RAM pipeline; if the model is unavailable, it returns `503` without fabricating stub predictions), re-verifies ownership, and **withholds writing to PostgreSQL**.
+  - Node returns `{ prediction, label, model_version, predicted_at, pending_token }`, where `pending_token` (`apps/api/src/security/pendingPrediction.js`) is signed with **HMAC-SHA256** (key derived from `FIELD_ENCRYPTION_KEY`, `TTL = 30 minutes`, verified in constant time via `timingSafeEqual`) and bound to `(patientId, assessmentId, doctorId, prediction, label, modelVersion, predictedAt)`. If the doctor refreshes the browser or cancels before submitting feedback, zero incomplete prediction state is persisted in PostgreSQL.
+2. **Phase 2 — Mandatory clinical validation and atomic commit (**`POST .../feedback`**)**:
+  - The UI opens a non-dismissible modal (`dismissible={false}`, disabling backdrop clicks and `Escape`) featuring a segmented toggle (`Confirm` / `Correct manually`). When `CORRECTED` is selected, Zod validation (`apps/api/src/validators/clinical.js`) enforces the opposite `clinicalLabel` (`H` ↔ `PD`) and a **mandatory clinical motivation note** (non-empty, max 500 characters).
+  - Upon verifying the HMAC signature, token expiration, and exact `(patientId, assessmentId, doctorId)` binding, Node executes a single PostgreSQL transaction that performs a fail-closed ownership recheck, runs a conditional `updateMany` guarded by `predictedAt: null, feedbackAt: null` (`409 Conflict` on duplicate or concurrent submissions), persists both prediction and immutable feedback fields together, appends `PREDICTION_CREATED` and `PREDICTION_CONFIRMED` / `PREDICTION_CORRECTED` audit logs, and evaluates automatic retraining thresholds (`retraining.evaluateAndTrigger`).
 
 The baseline model is reconstructed from the versioned seed using the stratified 57/15 split (`contracts/dataset_split.json`, `random_state=42`) and deterministic Mutual Information selection. It serves as a didactic baseline on the PaHaW subset (`F1 ~60.7%` and `Accuracy ~62.3%` across 5-Fold CV on the 58 operational cases) and does not represent clinical diagnostic validation.
 
@@ -281,16 +296,20 @@ The baseline model is reconstructed from the versioned seed using the stratified
 
 The isolated `retraining-worker` service (`py/worker/retrain_worker.py`) implements the asynchronous retraining lifecycle without impacting online prediction latency:
 
-1. **Encrypted DB-only data ingestion (zero CSVs in image)**: after claiming a `PENDING` job (`FOR UPDATE SKIP LOCKED`), the worker queries PostgreSQL joining `Assessment` and `Patient`, including `TRAIN` split subjects and physician-validated manual assessments (`clinicalLabel IN ('H', 'PD')`), while **strictly excluding all `datasetSplit = 'TEST'` subjects** to prevent hold-out data leakage. Encrypted payloads (`v1.<iv>.<tag>.<ciphertext>`) are decrypted with `AESGCM` **strictly in RAM**, never writing CSV files or plaintext clinical features to disk or `model_registry`.
+1. **Encrypted DB-only data ingestion (zero CSVs in image)**: after claiming a `PENDING` job (`FOR UPDATE SKIP LOCKED`), the worker queries PostgreSQL joining `Assessment` and `Patient`, including `TRAIN` split subjects and physician-validated manual assessments (`clinicalLabel IN ('H', 'PD')`), while **strictly excluding all** `datasetSplit = 'TEST'` **subjects** to prevent hold-out data leakage. Encrypted payloads (`v1.<iv>.<tag>.<ciphertext>`) are decrypted with `AESGCM` **strictly in RAM**, never writing CSV files or plaintext clinical features to disk or `model_registry`.
 2. **Champion–Challenger evaluation on identical folds**: across identical stratified folds (`StratifiedKFold`, `n_splits=5`, `random_state=42`), the worker evaluates the currently active *Champion* against both project *Challenger* candidate pipelines (`linear_svm` and `random_forest`, each structured as `SimpleImputer(median)` → `StandardScaler` → `SelectKBest(MI, k=20)`).
 3. **Formal anti-regression Promotion Gate**: the top Challenger is promoted if and only if both criteria hold simultaneously:
-   - minimum balanced quality gain: `challenger_f1 >= champion_f1 + 0.01` (`+1%` on `f1_macro`);
-   - clinical sensitivity guard on Parkinson's cases: `challenger_recall_pd >= champion_recall_pd - 0.02` (maximum tolerated drop of `2%` on `PD = 1` recall).
+  - minimum balanced quality gain: `challenger_f1 >= champion_f1 + 0.01` (`+1%` on `f1_macro`);
+  - clinical sensitivity guard on Parkinson's cases: `challenger_recall_pd >= champion_recall_pd - 0.02` (maximum tolerated drop of `2%` on `PD = 1` recall).
 4. **Outcome and zero-downtime Hot-Swap**:
-   - If **promoted** (`status = 'SUCCEEDED'`, `promoted = true`), the worker refits the winning Challenger on the full updated training set, writes a versioned `.joblib` bundle (containing zero patient IDs) to `model_registry`, atomically updates `active.json` (`os.replace`, retaining prior bundles for rollback), invokes `POST http://ml:8000/reload`, and logs `RETRAINING_SUCCEEDED`. Inside `ml` (`py/api/api_predict.py`), `_resolve_model_path` enforces directory confinement within `MODEL_REGISTRY_DIR`, verifies exact conformance with the 63-feature contract, and swaps the active bundle in RAM under a thread lock (`_MODEL_LOCK`) without restarting the container.
-   - If **rejected** (`status = 'REJECTED'`, `promoted = false`), `model_registry` remains untouched and `/reload` is not called: the active Champion continues serving traffic uninterrupted, while comparative metrics and plain-language rationale are recorded in `RetrainingJob` alongside audit event `RETRAINING_REJECTED`.
+  - If **promoted** (`status = 'SUCCEEDED'`, `promoted = true`), the worker refits the winning Challenger on the full updated training set, writes a versioned `.joblib` bundle (containing zero patient IDs) to `model_registry`, atomically updates `active.json` (`os.replace`, retaining prior bundles for rollback), invokes `POST http://ml:8000/reload`, and logs `RETRAINING_SUCCEEDED`. Inside `ml` (`py/api/api_predict.py`), `_resolve_model_path` enforces directory confinement within `MODEL_REGISTRY_DIR`, verifies exact conformance with the 63-feature contract, and swaps the active bundle in RAM under a thread lock (`_MODEL_LOCK`) without restarting the container.
+  - If **rejected** (`status = 'REJECTED'`, `promoted = false`), `model_registry` remains untouched and `/reload` is not called: the active Champion continues serving traffic uninterrupted, while comparative metrics and plain-language rationale are recorded in `RetrainingJob` alongside audit event `RETRAINING_REJECTED`.
+
+
 
 ## 7. Persistence management (Database Layer)
+
+
 
 ### 7.1 PostgreSQL (primary + replica)
 
@@ -383,25 +402,31 @@ To satisfy RF-22, the sole public entry point of the Compose stack is the NGINX 
 
 ### 8.1 Stack hardening and security patching (Late-2026 CVE alignment)
 
-Following the introduction of the **6-container** architecture (incorporating `retraining-worker` and the shared Model Registry) and an initial baseline scan conducted via **`docker scout quickview`** across the local images (`parkinson-api:mvp`, `parkinson-ml:mvp`, `parkinson-retraining:mvp`, `parkinson-nginx:mvp`, and `postgres:16`), an in-depth *Software Composition Analysis* (SCA), End-of-Life (EOL) lifecycle review, and runtime configuration audit was performed against cybersecurity advisories disclosed through late 2026.
+Following the introduction of the **6-container** architecture (incorporating `retraining-worker` and the shared Model Registry) and an initial baseline scan conducted via `docker scout quickview` across the local images (`parkinson-api:mvp`, `parkinson-ml:mvp`, `parkinson-retraining:mvp`, `parkinson-nginx:mvp`, and `postgres:16`), an in-depth *Software Composition Analysis* (SCA), End-of-Life (EOL) lifecycle review, and runtime configuration audit was performed against cybersecurity advisories disclosed through late 2026.
 
 The assessment showed that the primary residual risks resided not in the Node/React domain logic, but in the **perimeter and database infrastructure images**, the **runtime coupling between the reverse proxy and Express**, and **Python dependency / Git repository hygiene**. Accordingly, the following immediate patches (**P0** critical/high and **P1** dependency/repository hardening) were applied:
 
-| Priority | Component / Modified Files | Previous State (Baseline) | Applied Patch | Technical Rationale vs. Project Baseline & Late-2026 CVEs |
-| :--- | :--- | :--- | :--- | :--- |
-| **P0** | **NGINX Edge Proxy**<br>`deploy/nginx/Dockerfile`<br>`deploy/nginx/nginx.conf` | `FROM nginx:1.27-alpine`; no body cap at TLS edge | `FROM nginx:1.30.8-alpine` + `client_max_body_size 64k;` | Mainline branch `1.27` is **End-of-Life (EOL)** and unpatched upstream against critical memory-corruption/RCE advisories disclosed in November 2026 (`CVE-2026-123007`, `CVE-2026-123633`, `CVE-2026-121810`, `CVE-2026-123634`, as well as `CVE-2025-23419`). Even though HTTP/2 and HTTP/3 are not enabled in `nginx.conf`, the sole publicly exposed perimeter node (`:80`/`:443`, RF-22) must run an actively supported Stable branch (`1.30.8`) and reject payloads exceeding 64 KB at the TLS edge before proxying to Node.js. |
-| **P0** | **PostgreSQL & port isolation**<br>`deploy/docker-compose.yml` | Floating tag `postgres:16` bound to `0.0.0.0:5432` and `0.0.0.0:5433` | Pinned `postgres:16.16` (primary & replica) bound to `127.0.0.1:5432` / `127.0.0.1:5433` | The PostgreSQL security release of November 12, 2026 (`16.16`) patches **52 CVEs** (38 High, including `CVE-2026-6460` CVSS 8.8 RCE via type confusion and `CVE-2026-6467` extension `search_path` privilege escalation). Using floating `postgres:16` risked retaining cached pre-patch local images, while default `0.0.0.0` port mappings exposed the DBMS to the host LAN. Binding strictly to `127.0.0.1` eliminates external network exposure while preserving local `db:seed`, `demo:configure`, and Prisma Studio workflows. |
-| **P0** | **Compose production mode, `Secure` cookies & `trust proxy`**<br>`deploy/docker-compose.yml`<br>`apps/api/src/app.js` | `NODE_ENV: development` on Compose `api`; `trust proxy` unset | `NODE_ENV: production` + `TRUST_PROXY: '1'` and `app.set('trust proxy', 1)` | Previously, `docker-compose.yml` overrode the Dockerfile's `ENV NODE_ENV=production` with `development`, stripping the `Secure` flag from session cookies despite HTTPS access via NGINX (`https://127.0.0.1`) and bypassing the production guard in `configure-demo.js`. Furthermore, without `trust proxy` set to 1 hop, `express-rate-limit` v8 ignored `X-Forwarded-For` and attributed every client request to the internal `nginx` container IP, allowing 30 failed logins from a single attacker to lock out all clinicians platform-wide (application DoS). |
-| **P1** | **Python ML / Worker dependencies**<br>`deploy/retraining/requirements.txt`<br>`requirements.txt` | `cryptography==44.0.2` in worker; `starlette` unpinned transitively | `cryptography==51.0.1` in worker; explicit `starlette==1.10.0` in ML API | `cryptography 44.0.2` falls within ranges affected by `CVE-2026-69247` (High, PKCS#7/S/MIME Bleichenbacher oracle), `CVE-2026-69249` (X.509 chain validation DoS), and `CVE-2026-69248`. Although the worker invokes solely the `AESGCM` AEAD primitive on encrypted DB rows (no runtime exploit path via PKCS#7 or X.509), upgrading to `51.0.1` clears container SCA findings cleanly with zero API changes on Python 3.12. Similarly, explicitly pinning `starlette==1.10.0` deterministically locks in immunity against `CVE-2026-48710` (*"BadHost"*, `<= 1.0.0`) and `CVE-2026-48817` (`< 1.1.0`). |
-| **P1** | **Git repository hygiene**<br>`.gitignore` + Git index | `apps/api/prisma/dev.db` tracked in Git | Added `*.db`, `*.db-shm`, `*.db-wal` to `.gitignore` and ran `git rm --cached` | Prevents local development SQLite databases — potentially populated with test password hashes, TOTP secrets, or simulated clinical records — from being committed or leaked in repository history. |
+
+| Priority | Component / Modified Files                                                                                          | Previous State (Baseline)                                             | Applied Patch                                                                            | Technical Rationale vs. Project Baseline & Late-2026 CVEs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **P0**   | **NGINX Edge Proxy** `deploy/nginx/Dockerfile` `deploy/nginx/nginx.conf`                                            | `FROM nginx:1.27-alpine`; no body cap at TLS edge                     | `FROM nginx:1.30.8-alpine` + `client_max_body_size 64k;`                                 | Mainline branch `1.27` is **End-of-Life (EOL)** and unpatched upstream against critical memory-corruption/RCE advisories disclosed in November 2026 (`CVE-2026-123007`, `CVE-2026-123633`, `CVE-2026-121810`, `CVE-2026-123634`, as well as `CVE-2025-23419`). Even though HTTP/2 and HTTP/3 are not enabled in `nginx.conf`, the sole publicly exposed perimeter node (`:80`/`:443`, RF-22) must run an actively supported Stable branch (`1.30.8`) and reject payloads exceeding 64 KB at the TLS edge before proxying to Node.js.                                                                     |
+| **P0**   | **PostgreSQL & port isolation** `deploy/docker-compose.yml`                                                         | Floating tag `postgres:16` bound to `0.0.0.0:5432` and `0.0.0.0:5433` | Pinned `postgres:16.16` (primary & replica) bound to `127.0.0.1:5432` / `127.0.0.1:5433` | The PostgreSQL security release of November 12, 2026 (`16.16`) patches **52 CVEs** (38 High, including `CVE-2026-6460` CVSS 8.8 RCE via type confusion and `CVE-2026-6467` extension `search_path` privilege escalation). Using floating `postgres:16` risked retaining cached pre-patch local images, while default `0.0.0.0` port mappings exposed the DBMS to the host LAN. Binding strictly to `127.0.0.1` eliminates external network exposure while preserving local `db:seed`, `demo:configure`, and Prisma Studio workflows.                                                                     |
+| **P0**   | **Compose production mode,** `Secure` **cookies &** `trust proxy` `deploy/docker-compose.yml` `apps/api/src/app.js` | `NODE_ENV: development` on Compose `api`; `trust proxy` unset         | `NODE_ENV: production` + `TRUST_PROXY: '1'` and `app.set('trust proxy', 1)`              | Previously, `docker-compose.yml` overrode the Dockerfile's `ENV NODE_ENV=production` with `development`, stripping the `Secure` flag from session cookies despite HTTPS access via NGINX (`https://127.0.0.1`) and bypassing the production guard in `configure-demo.js`. Furthermore, without `trust proxy` set to 1 hop, `express-rate-limit` v8 ignored `X-Forwarded-For` and attributed every client request to the internal `nginx` container IP, allowing 30 failed logins from a single attacker to lock out all clinicians platform-wide (application DoS).                                      |
+| **P1**   | **Python ML / Worker dependencies** `deploy/retraining/requirements.txt` `requirements.txt`                         | `cryptography==44.0.2` in worker; `starlette` unpinned transitively   | `cryptography==51.0.1` in worker; explicit `starlette==1.10.0` in ML API                 | `cryptography 44.0.2` falls within ranges affected by `CVE-2026-69247` (High, PKCS#7/S/MIME Bleichenbacher oracle), `CVE-2026-69249` (X.509 chain validation DoS), and `CVE-2026-69248`. Although the worker invokes solely the `AESGCM` AEAD primitive on encrypted DB rows (no runtime exploit path via PKCS#7 or X.509), upgrading to `51.0.1` clears container SCA findings cleanly with zero API changes on Python 3.12. Similarly, explicitly pinning `starlette==1.10.0` deterministically locks in immunity against `CVE-2026-48710` (*"BadHost"*, `<= 1.0.0`) and `CVE-2026-48817` (`< 1.1.0`). |
+| **P1**   | **Git repository hygiene** `.gitignore` + Git index                                                                 | `apps/api/prisma/dev.db` tracked in Git                               | Added `*.db`, `*.db-shm`, `*.db-wal` to `.gitignore` and ran `git rm --cached`           | Prevents local development SQLite databases — potentially populated with test password hashes, TOTP secrets, or simulated clinical records — from being committed or leaked in repository history.                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+
+
 
 #### Assessment of already compliant components (no invasive upgrades required)
 
 Following the principle of minimal justified intervention to avoid unnecessary regression risk, the audit confirmed that the JavaScript and Python application packages locked in the repository are **already protected** against the major 2026 vulnerability campaigns:
 
-- **React (`19.3.1` resolved in `package-lock.json`)**: requires no action regarding the critical `CVE-2026-126187` advisory (CVSS 9.5, unauthenticated RCE in React Server Components, November 2026) for two independent reasons: the frontend is a purely client-side SPA with zero RSC packages (`react-server-dom-*`), and `npm ci` already installs the patched `19.3.1` release.
-- **Vite (`7.3.8` resolved in `package-lock.json`)**: already above the `7.3.7` patch threshold addressing the 2026 dev-server advisories (`CVE-2026-39365`, `CVE-2026-112946`, `CVE-2026-112945`); moreover, local dev scripts bind strictly to `--host 127.0.0.1` and Vite is absent at runtime in production (multi-stage static asset build served by Express/NGINX).
-- **Express `5.3.0`, Helmet `8.3.0`, Prisma `7.10.1`, `pg` `8.23.1`, Zod `4.6.7`, `bcryptjs` `3.0.3`**: all locked to current patched versions, backed by strict schema validation and parameterized SQL queries throughout.
+- **React (**`19.3.1` **resolved in** `package-lock.json`**)**: requires no action regarding the critical `CVE-2026-126187` advisory (CVSS 9.5, unauthenticated RCE in React Server Components, November 2026) for two independent reasons: the frontend is a purely client-side SPA with zero RSC packages (`react-server-dom-`*), and `npm ci` already installs the patched `19.3.1` release.
+- **Vite (**`7.3.8` **resolved in** `package-lock.json`**)**: already above the `7.3.7` patch threshold addressing the 2026 dev-server advisories (`CVE-2026-39365`, `CVE-2026-112946`, `CVE-2026-112945`); moreover, local dev scripts bind strictly to `--host 127.0.0.1` and Vite is absent at runtime in production (multi-stage static asset build served by Express/NGINX).
+- **Express** `5.3.0`**, Helmet** `8.3.0`**, Prisma** `7.10.1`**,** `pg` ****`8.23.1`**, Zod** `4.6.7`**,** `bcryptjs` ****`3.0.3`: all locked to current patched versions, backed by strict schema validation and parameterized SQL queries throughout.
+
+
 
 ## 9. Local startup
 
@@ -469,7 +494,7 @@ The implementation has been verified locally across:
 
 - Node unit and integration tests (`7/7` passing across `fieldCrypto.test.js` and `clinicalImmutability.test.js`: AES-256-GCM round-trip, two-phase atomic lifecycle via HMAC-SHA256 `pendingToken`, `400` rejection on tampered tokens or `CORRECTED` feedback missing a clinical note, `409 Conflict` enforcement on duplicate predictions or feedback, plus Express `trust proxy` verification across development and production modes);
 - production React static bundle build (`npm run build`);
-- end-to-end verification across all **6 `healthy` Docker Compose containers** behind `https://127.0.0.1`:
+- end-to-end verification across all **6** `healthy` **Docker Compose containers** behind `https://127.0.0.1`:
   - Doctor flow: 63-feature JSON import → GDPR Art. 6 consent → save and auto-predict → mandatory non-dismissible Feedback modal → clean abort on browser refresh with zero uncommitted DB writes → atomic commit and timeline update;
   - Admin flow: manual retraining trigger → isolated 5-Fold CV in `retraining-worker` over 58 encrypted PostgreSQL cases → *Champion vs. Challenger* gate evaluation (`F1 60.7% vs. 60.7%`, `Accuracy 62.3% vs. 62.3%`) → conservative `REJECTED` outcome preserving the active Champion in RAM with zero downtime;
 - TOTP MFA enrollment/login and controlled doctor removal with immediate session revocation;
@@ -513,3 +538,4 @@ Any local-only scratch test scripts remain excluded from the versioned deliverab
 - In local Docker Compose, `retraining-worker` polls PostgreSQL every 5 seconds (`RETRAIN_POLL_SECONDS=5`); in the target Kubernetes architecture this maps 1-to-1 onto ephemeral on-demand `batch/v1 Job` pods, eliminating idle polling overhead.
 - The 6-container Docker Compose stack includes NGINX TLS (`mkcert`) + rate limiting (RF-22) and has been patched against critical late-2026 CVEs (`nginx:1.30.8-alpine`, `postgres:16.16` bound to `127.0.0.1`, `NODE_ENV=production` + `trust proxy`, `cryptography==51.0.1`, `starlette==1.10.0`). The upcoming P2 hardening and orchestration milestone will cover: migrating runtime Dockerfile stages to `slim` bases with non-root `USER` directives and re-running Docker Scout, HMAC cryptographic signing of `.joblib` artifacts prior to `joblib.load()`, Kubernetes manifests (`Ingress`, `Deployments + HPA`, `batch/v1 Job`, `PVC`, `StatefulSet`, `NetworkPolicy`, East–West mTLS), `wrk` stress benchmarks, and planned runtime migration from Node.js 22 Maintenance LTS (EOL April 30, 2027) to Node.js 24 LTS.
 - External availability monitoring, outage duration measurement, and formal cloud SLA certification are outside the local Compose runtime.
+
