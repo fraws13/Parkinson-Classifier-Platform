@@ -190,7 +190,7 @@ Accesses to clinical operations (login, ownership checks, predictions, migration
 3. **ASL** accounts the request for scaling; **API Gateway** routes inward over mTLS.
 4. **Clinical Core & Auth** validates token, role, and **current ownership**; audits the access; persists/validates the feature vector if authorized. Otherwise the call stops (403) with no inference hop.
 5. Gateway forwards the numeric vector to **ML Inference**, which uses the **active in-memory** bundle from the Model Registry (loaded at start or on publish—not fetched from disk on every request).
-6. Pipeline applies impute → scale → filter mask → classify → returns H/PD (and probability in the full design).
+6. Pipeline applies impute → scale → filter mask → classify → returns H/PD.
 7. Clinical Core stores the report with **model_version** and returns the outcome to the UI within ≤1 s.
 
 
