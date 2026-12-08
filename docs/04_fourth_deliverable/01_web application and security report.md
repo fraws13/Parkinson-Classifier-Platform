@@ -1,133 +1,124 @@
-# Web Application — Technical Report
+# Web Application & Security — Technical Report
 
 ## 1. Scope and implementation boundary
 
-Definita l’architettura logica e i modelli di riferimento nel capitolo precedente, si procede
-ora alla descrizione dell’implementazione tecnica del sistema. In questa fase, i pattern
-astratti (Workload Distribution, Redundant Storage e Resource Pooling) vengono tradotti in componenti software concreti.
+Having defined the logical architecture and reference models in the preceding deliverables, this document details the concrete technical implementation of the system. At this stage, abstract cloud architecture patterns — **Workload Distribution**, **Redundant Storage**, and **Resource Pooling** — are translated into executable software components.
 
-Il branch di lavoro contiene un MVP locale containerizzato (**6 container**) per il SaaS di classificazione della malattia di Parkinson descritto nei deliverable architetturali. L’applicazione web usa un frontend React, un backend Node.js/Express, un database PostgreSQL (primary + replica) accessibile tramite Prisma, un servizio Python FastAPI per l’inferenza ML sincrona (*Online Pool*) con hot-swap in RAM da Model Registry, e un worker Python isolato per il retraining asincrono (*Batch Pool*, RF-17 / SD-03). Avvio, migrazioni e verifiche locali sono nello stesso documento (sezioni 7.5, 9 e 10).
+The working branch contains a containerized local MVP (**6 containers**) for the Parkinson's Disease classification SaaS described in the architectural deliverables. The web application comprises a React frontend, a Node.js/Express backend, a PostgreSQL database cluster (primary + streaming replica) accessed via Prisma, a Python FastAPI service for synchronous ML inference (*Online Pool*) supporting zero-downtime in-RAM hot-swapping from a shared Model Registry, and an isolated Python worker for asynchronous retraining (*Batch Pool*, RF-17 / SD-03). Local startup, database migrations, and verification procedures are covered within this document (Sections 7.5, 9, and 10).
 
-L’applicazione implementa due ruoli:
+The application implements two strict roles:
 
-- **System administrator**: registra i medici, monitora la dashboard operativa, governa le policy e i job di retraining asincrono (con confronto metrico *Champion vs. Challenger* senza mai accedere a nomi pazienti o feature cliniche in chiaro), gestisce ownership paziente–medico e trasferisce i pazienti.
-- **Doctor**: vede solo i pazienti attualmente assegnati, crea pazienti manuali, importa misure di test da JSON, revisiona le tre sezioni grafomotorie, esegue il workflow atomico *Predict → Mandatory Feedback* (singola predizione per test accoppiata crittograficamente a feedback clinico immutabile, RF-11) e consulta la timeline delle predizioni (RF-12).
+- **System administrator**: registers doctors, monitors the operational dashboard, governs asynchronous retraining policies and jobs (reviewing side-by-side *Champion vs. Challenger* evaluation metrics without ever accessing cleartext patient names or clinical features), manages patient–doctor ownership, and executes atomic patient transfers.
+- **Doctor**: views only currently assigned operational patients, creates manual patient records, imports test measurements from JSON, inspects the three graphomotor task sections, executes the atomic *Predict → Mandatory Feedback* workflow (single prediction per assessment cryptographically bound to immutable clinical feedback, RF-11), and consults the patient prediction timeline (RF-12).
 
-Il runtime dimostrativo gira in Docker Compose su 6 container dietro un reverse proxy NGINX con terminazione TLS (certificato locale fidato `mkcert`) e rate limiting (RF-22). Sulle immagini dello stack è stata eseguita una baseline di vulnerability assessment (`docker scout quickview` e audit SCA), seguita dall’applicazione delle patch di sicurezza P0/P1 di fine 2026 (sezione 8.1). Restano fuori dall’MVP locale (mappati alla successiva milestone di orchestrazione): deployment Kubernetes (`Ingress`, `Deployments + HPA`, `batch/v1 Job`, `PVC`, `StatefulSet`), mTLS east–west tramite service mesh, WAF gestito, rebuild completo su basi `slim` non-root, prove di carico `wrk` e failover automatico della replica PostgreSQL.
+The demonstration runtime executes on Docker Compose across 6 containers behind an NGINX reverse proxy providing TLS termination (locally trusted `mkcert` CA certificate) and rate limiting (RF-22). A baseline container vulnerability assessment (`docker scout quickview` and Software Composition Analysis) was conducted across the stack images, followed by the application of late-2026 P0/P1 security patches (Section 8.1). Explicitly out of scope for the local Compose MVP (mapped to the subsequent orchestration milestone) are: Kubernetes deployment (`Ingress`, `Deployments + HPA`, `batch/v1 Job`, `PVC`, `StatefulSet`), East–West mTLS via service mesh, managed cloud WAF, full rebuild onto non-root `slim` runtime bases, `wrk` load benchmarks, and automatic PostgreSQL replica failover.
 
-Ogni microservizio descritto nelle sezioni successive (Frontend UI, Clinical Core & Auth, ML Inference + “registry”, Clinical DB) è stato containerizzato mediante Docker. Questa scelta architetturale risponde
-alla necessità di risolvere la problematica nota nell’industria come "Matrix from Hell".
-Questo concetto descrive la complessità combinatoria che emerge quando si tenta di eseguire molteplici applicazioni (con le proprie dipendenze specifiche) su molteplici ambienti
-hardware o sistemi operativi diversi. Senza containerizzazione, la matrice di compatibilità (N applicazioni × M ambienti) diventa ingestibile, portando a conflitti di librerie e
-incongruenze. Docker risolve questo problema incapsulando l’applicazione e tutte le sue
-dipendenze in un’unità standardizzata (Container). Nel progetto, per ogni servizio è stato
-definito un Dockerfile (multistadio dove utile), che parte da immagini base snelle e installa esclusivamente i pacchetti necessari, riducendo la superficie
-di attacco.
+Every microservice described in the following sections (Frontend UI, Clinical Core & Auth, ML Inference + Model Registry, Asynchronous Retraining Worker, Clinical DB) is containerized with Docker. This architectural choice directly addresses the industry challenge known as the *"Matrix from Hell"* — the combinatorial complexity arising when deploying multiple applications (each with distinct runtime dependencies) across heterogeneous hardware or operating-system environments. Without containerization, the compatibility matrix ($N\text{ applications} \times M\text{ environments}$) quickly becomes unmanageable, leading to library conflicts and configuration drift. Docker resolves this by encapsulating each service and its exact dependency tree into a standardized unit (container). Each service in the project defines a dedicated `Dockerfile` (multi-stage where appropriate) built from lean base images and installing strictly required packages to minimize the attack surface.
 
 ## 2. High-level architecture
 
-Lo stack Docker Compose (`deploy/docker-compose.yml`) scompone il sistema in **6 container a singola responsabilità**, con limiti espliciti di CPU e RAM che separano fisicamente il traffico clinico sincrono dal retraining batch:
+The Docker Compose stack (`deploy/docker-compose.yml`) decomposes the system into **6 single-responsibility containers** with explicit CPU and RAM resource limits physically isolating synchronous clinical traffic from batch model retraining:
 
 ```text
 Browser (Doctor / Admin)
    |
    | HTTPS :443 (NGINX 1.30.8-alpine + mkcert local CA, HTTP :80 -> 301, rate limit, max 64k)
    v
-[1] nginx  (parkinson-nginx:mvp)  --- unico entry point esposto sull'host (:80, :443)
+[1] nginx  (parkinson-nginx:mvp)  --- sole host-exposed web entry point (:80, :443)
    |
-   | HTTP interno rete Compose (X-Forwarded-For -> trust proxy 1 hop)
+   | Internal Compose HTTP (X-Forwarded-For -> trust proxy 1 hop)
    v
-[2] api    (parkinson-api:mvp)    --- Node/Express (NODE_ENV=production) + UI statica React (:3001)
+[2] api    (parkinson-api:mvp)    --- Node/Express (NODE_ENV=production) + static React UI (:3001)
    |                                  RBAC · Ownership · TOTP 2FA · AES-256-GCM · HMAC pending token
    |
-   +--> Prisma (adapter pg) --------> [5] postgres 16.16 (127.0.0.1:5432, Primary R/W, WAL streaming)
+   +--> Prisma (pg adapter) --------> [5] postgres 16.16 (127.0.0.1:5432, Primary R/W, WAL streaming)
    |                                        |
    |                                        +--> streaming --> [6] postgres-replica 16.16 (127.0.0.1:5433, RO)
    |
-   +--> HTTP interno (:8000) -------> [3] ml (parkinson-ml:mvp)  [Online Pool: 1.0 CPU / 768M]
-                                            |  FastAPI stateless · /predict · /reload (hot-swap in RAM)
-                                            |  mount :ro (sola lettura, minimo privilegio)
+   +--> Internal HTTP (:8000) ------> [3] ml (parkinson-ml:mvp)  [Online Pool: 1.0 CPU / 768M]
+                                            |  Stateless FastAPI · /predict · /reload (in-RAM hot-swap)
+                                            |  mount :ro (read-only, least privilege)
                                             v
-                                     [ volume: model_registry ]  (active.json + *.joblib · zero ID pazienti)
+                                     [ volume: model_registry ]  (active.json + *.joblib · zero patient IDs)
                                             ^
-                                            |  mount :rw (scrittura controllata)
+                                            |  mount :rw (controlled write access)
                                       [4] retraining-worker (parkinson-retraining:mvp) [Batch Pool: 1.0 CPU / 1G]
-                                            |  polling PG16 RetrainingJob · decrypt AES-256-GCM solo in RAM
+                                            |  polls PG16 RetrainingJob · AES-256-GCM decrypt in RAM only
                                             |  5-Fold CV · Champion-Challenger · POST http://ml:8000/reload
-                                            +--> legge solo da PG16 cifrato (zero CSV nell'immagine)
+                                            +--> reads encrypted PG16 only (zero CSVs in image)
 ```
 
-Confini di fiducia e isolamento a minimo privilegio:
+Trust boundaries and least-privilege isolation:
 
-- **Singolo punto d’ingresso applicativo**: solo `nginx` pubblica porte web sull’host (`80`, `443`); `api` (`3001`) e `ml` (`8000`) usano esclusivamente `expose` sulla rete interna Compose, mentre PostgreSQL espone `5432`/`5433` unicamente sul loopback locale (`127.0.0.1`) per il tooling amministrativo.
-- **Volume condiviso `model_registry` a minimo privilegio**: montato in sola lettura (`:ro`) su `ml` e in lettura/scrittura (`:rw`) solo su `retraining-worker`; contiene esclusivamente bundle `.joblib` versionati e il puntatore `active.json`, con **zero identificativi paziente**.
-- **Resource Pooling fisico**: `ml` dispone di quote dedicate (`cpus: '1.0'`, `memory: 768M`) separate da `retraining-worker` (`cpus: '1.0'`, `memory: 1G`), prevenendo fenomeni di *noisy neighbor* o contesa CPU/RAM durante la cross-validation.
-- **Immagini container prive di dataset (`data-free images`)**: `X_train.csv` e `y_train.csv` sono esclusi tramite `.dockerignore` e non vengono mai copiati in `deploy/retraining/Dockerfile`; il worker legge direttamente i record cifrati da PostgreSQL decifrandoli solo in RAM.
+- **Single application entry point**: only `nginx` publishes web ports on the host (`80`, `443`); `api` (`3001`) and `ml` (`8000`) use `expose` exclusively on the internal Compose network, while PostgreSQL binds `5432`/`5433` strictly to the host loopback interface (`127.0.0.1`) for local administrative tooling.
+- **Least-privilege shared `model_registry` volume**: mounted read-only (`:ro`) on `ml` and read-write (`:rw`) solely on `retraining-worker`; it stores only versioned `.joblib` bundles and the `active.json` pointer, with **zero patient identifiers**.
+- **Physical Resource Pooling**: `ml` runs under dedicated online quotas (`cpus: '1.0'`, `memory: 768M`) decoupled from `retraining-worker` (`cpus: '1.0'`, `memory: 1G`), preventing noisy-neighbor CPU/RAM contention during cross-validation.
+- **Data-free container images**: `X_train.csv` and `y_train.csv` (`data/` and `PaHaW/`) are excluded via `.dockerignore` and never copied into `deploy/retraining/Dockerfile`; the worker queries encrypted records directly from PostgreSQL and decrypts them strictly in RAM.
 
-In sviluppo senza Compose, Vite può fare proxy HTTP verso l’API locale; in dimostrazione RF-22 il browser parla solo con NGINX su `https://127.0.0.1`.
+During standalone development without Compose, Vite can proxy HTTP requests to the local API; in the RF-22 Compose demonstration, the browser communicates exclusively with NGINX over `https://127.0.0.1`.
 
-Il frontend non chiama mai direttamente il servizio Python. Node valida la sessione autenticata, verifica l’ownership medico–paziente corrente e controlla la persistenza di assessment e risultato di predizione prima di restituire dati al browser.
+The frontend never calls the Python service directly. Node validates the authenticated session, verifies current doctor–patient ownership, and enforces persistence rules for assessments and prediction results before returning any data to the browser.
 
-Il backend segue questo flusso di richiesta:
+The backend follows a layered request pipeline:
 
 ```text
 Route → authentication / role middleware → controller → service → Prisma
 ```
 
-Il service layer riceve il client database tramite dependency injection. Questo mantiene l’accesso ai dati testabile (database temporanei isolati) e tiene i controlli di autorizzazione vicini alle query cliniche. L’ownership non è decisa solo in UI.
+The service layer receives the database client through dependency injection, keeping data access testable against isolated temporary/mock databases and keeping authorization checks co-located with clinical queries. Ownership is never enforced solely in the UI.
 
-Il progetto usa workspace npm: `apps/web` è React/Vite, `apps/api` è Node/Express.
+The repository uses npm workspaces: `apps/web` contains the React/Vite frontend and `apps/api` contains the Node/Express backend.
 
 ## 3. Repository organization
 
 ```text
 apps/web/
   src/
-    main.jsx                    React entry point, CSS e font locali
-    App.jsx                     Session state and page selection
-    components/                 UI, AssessmentForm, ConsentGate, feedback, timeline
+    main.jsx                    React entry point, base CSS, and local fonts
+    App.jsx                     Session state and page routing
+    components/                 UI primitives, AssessmentForm, ConsentGate, feedback, timeline
     layouts/                    WorkspaceLayout: sidebar, header, footer
     pages/
-      LoginPage.jsx             Login + step TOTP
+      LoginPage.jsx             Login + TOTP verification step
       AccountPage.jsx           Password change + TOTP enrollment
-      admin/                    Dashboard, doctors and assignments
+      admin/                    Dashboard, doctors, and assignments
       doctor/                   Patient list and patient detail
     hooks/                      Live polling hook
     services/                   Frontend HTTP client
-    utils/                      Formatting, feature labels and JSON import
-    styles/                     Theme, components, workspace and login CSS
+    utils/                      Formatting, feature labels, and JSON import
+    styles/                     Theme tokens, components, workspace, and login CSS
 
 apps/api/
   src/
-    server.js                   HTTP server, PostgreSQL, build frontend
+    server.js                   HTTP server, PostgreSQL bootstrap, static frontend serving
     app.js                      Express composition root
     routes/                     Endpoint definitions
     controllers/                HTTP request and response handling
-    services/                   Domain logic and transactions
-    middleware/                 Session, role, origin and error handling
+    services/                   Domain logic and database transactions
+    middleware/                 Session, role, origin, and error handling
     security/                   Field crypto (AES-GCM), TOTP helpers, HMAC pending token
     validators/                 Zod request validation (incl. mandatory feedback rules)
-    db/                         Prisma client creation (adapter pg)
+    db/                         Prisma client instantiation (pg adapter)
     telemetry/                  Process-local latency observations
   prisma/
-    schema.prisma               Database model (PostgreSQL, incl. RetrainingPolicy/Job)
-    migrations/                 Versioned SQL migrations, vincoli, trigger, governance ML
-    seed.js                     Account iniziali e 72 soggetti demo
+    schema.prisma               PostgreSQL data model (incl. RetrainingPolicy / RetrainingJob)
+    migrations/                 Versioned SQL migrations, constraints, triggers, ML governance
+    seed.js                     Initial accounts and 72 demo subjects
     configure-demo.js           Explicit local demo credential setup
-  test/                         Unit test AES-256-GCM e atomicità/immutabilità clinica
+  test/                         AES-256-GCM and clinical atomicity/immutability unit tests
 
 py/
-  api/api_predict.py            FastAPI prediction + RAM hot-swap (/reload) da Model Registry
-  worker/retrain_worker.py      Worker asincrono di retraining e gate Champion-Challenger
-  train.py                      ML pipeline and model bundle creation
+  api/api_predict.py            FastAPI prediction + in-RAM hot-swap (/reload) from Model Registry
+  worker/retrain_worker.py      Asynchronous retraining worker and Champion-Challenger gate
+  train.py                      Offline ML pipeline and model bundle creation
   prepare_demo.py               Reproducible local model reconstruction
 
 deploy/
-  docker-compose.yml            6 container: NGINX + api + ml + retraining-worker + PG primary/replica
-  nginx/                        TLS termination (1.30.8-alpine), rate limit, reverse proxy
+  docker-compose.yml            6 containers: NGINX + api + ml + retraining-worker + PG primary/replica
+  nginx/                        TLS termination (1.30.8-alpine), rate limiting, reverse proxy
   api/Dockerfile
   ml/Dockerfile
-  retraining/                   Dockerfile + requirements.txt del worker batch isolato
+  retraining/                   Dockerfile + requirements.txt for the isolated batch worker
 
 contracts/
   feature_schema.json           Shared 63-feature contract
@@ -141,77 +132,77 @@ examples/
 
 ### 4.1 Authentication and workspace layout
 
-`App.jsx` verifica la sessione corrente tramite `/api/auth/me`. Gli utenti non autenticati vedono la login. Gli autenticati ricevono un workspace la cui navigazione dipende dal ruolo, inclusa la pagina **Account**. Il login accetta username oppure email degli account esistenti.
+`App.jsx` verifies the active session via `/api/auth/me`. Unauthenticated visitors are presented with the login screen. Authenticated users enter a role-specific workspace that includes the **Account** page. Login accepts either the username or the email address of existing accounts.
 
-Il frontend non memorizza password e non decide l’autorizzazione. La navigazione è solo presentazione: ogni operazione protetta è ricontrollata dal backend.
+The frontend never stores passwords and never makes authorization decisions. Client-side navigation is purely presentational: every protected operation is re-validated on the backend.
 
-Se l’account ha TOTP attivo, dopo username/password la UI mostra lo step **Verifica 2FA** (codice a 6 cifre) prima di entrare nel workspace. `POST /api/auth/login` restituisce `requiresTotp` e `challengeToken`; la cookie di sessione nasce solo dopo `POST /api/auth/login/totp`. La sfida scade in 5 minuti.
+If an account has TOTP enabled, submitting valid username/password credentials transitions the UI to the **2FA Verification** step (6-digit code) before granting workspace access. `POST /api/auth/login` returns `requiresTotp` and `challengeToken`; the session cookie is issued only after `POST /api/auth/login/totp` succeeds. Each TOTP challenge expires after 5 minutes.
 
-Il workspace include:
+The workspace provides:
 
-- navigazione role-specific (inclusa Account);
-- riepilogo utente autenticato;
-- logout;
-- layout responsive;
-- etichette esplicite su dati demo e target SLA non certificati.
+- role-specific navigation (including Account);
+- authenticated user summary;
+- session logout;
+- responsive layout;
+- explicit notices identifying demo data and uncertified SLA targets.
 
 ### 4.2 Administrator pages
 
-L’amministratore può accedere a:
+The administrator has access to:
 
-- **Dashboard**: conteggi medici/pazienti operativi/transfer, latenza API process-local, eventi audit recenti, target SLA della fase architetturale e sezione dedicata **Model Governance & Asynchronous Retraining**;
-- **Doctors**: medici registrati, username, email, carico pazienti, registrazione e rimozione controllata;
-- **Assignments**: ownership corrente e transfer atomici.
+- **Dashboard**: doctor/operational-patient/transfer counts, process-local API latency metrics, recent audit events, architectural SLA targets, and the dedicated **Model Governance & Asynchronous Retraining** section;
+- **Doctors**: registered doctors, usernames, emails, assigned patient load, registration, and controlled account removal;
+- **Assignments**: current patient ownership and atomic transfers.
 
-Il pannello **Model Governance & Asynchronous Retraining** nella dashboard (aggiornato in polling ogni 5 secondi tramite `GET /api/admin/retraining`, senza mai esporre nomi pazienti o feature cliniche in chiaro) è organizzato in due colonne:
+The **Model Governance & Asynchronous Retraining** dashboard panel (polled every 5 seconds via `GET /api/admin/retraining`, never exposing cleartext patient names or clinical features) is organized into two columns:
 
-- **Colonna sinistra (Policy & Controlli)**: badge del modello attivo in RAM (`ml:8000/health`), contatore della finestra di feedback (`N`) dall’ultimo job completato, tasso d’errore clinico validato rispetto alla soglia configurata, numero di nuovi test manuali validati (`newSamplesCount`), file bundle attivo nel registry, form di aggiornamento soglie (`PUT /api/admin/retraining/policy`) e pulsante **Avvia retraining** (`POST /api/admin/retraining/trigger`, abilitato solo in assenza di job attivi e con almeno 1 nuovo test clinico validato, altrimenti bloccato con `409 Conflict`).
-- **Colonna destra (Confronto Champion vs. Challenger)**: card affiancate *Modello Precedente* vs. *Nuovo Modello Testato* (algoritmo, hash versione, **F1 Macro**, **Accuracy** con delta percentuale e dimensione del training set) accompagnate da un riquadro esplicativo sull’esito di promozione (`SUCCEEDED`) o rifiuto conservativo (`REJECTED`).
+- **Left column (Policy & Controls)**: active in-RAM model badge (`ml:8000/health`), feedback window counter (`N`) since the last completed job, validated clinical error rate versus configured threshold, count of newly validated manual tests (`newSamplesCount`), active registry bundle filename, policy threshold update form (`PUT /api/admin/retraining/policy`), and a gated **Start retraining** action (`POST /api/admin/retraining/trigger`, enabled only when no job is active and at least 1 new validated clinical test is available, returning `409 Conflict` otherwise).
+- **Right column (Champion vs. Challenger Comparison)**: side-by-side cards comparing *Previous Model* vs. *New Model Tested* (algorithm name, version hash, **Macro F1**, **Accuracy** with percentage delta, and training set size) accompanied by a plain-language rationale box explaining why the candidate was promoted (`SUCCEEDED`) or conservatively rejected (`REJECTED`).
 
-La dashboard effettua polling ogni cinque secondi. Le osservazioni di latenza sono misure process-local dell’API Node (campioni HTTP del processo corrente, percentuale senza 5xx, tempo dall’avvio): non certificano uptime esterno, qualità del modello o lo SLA cloud.
+The dashboard polls every five seconds. Latency observations are process-local measurements from the Node API (HTTP samples of the running process, non-5xx ratio, process uptime): they do not certify external uptime, clinical model efficacy, or cloud SLA compliance.
 
-La registrazione medici è riservata all’amministratore. La rimozione medico richiede il **transfer obbligatorio** di tutti i pazienti assegnati. Nella stessa transazione vengono revocate sessioni e sfide TOTP. Se non c’è storico audit l’account viene eliminato; altrimenti viene soft-disattivato (`active=false`) così lo storico resta referenziabile, mentre login e API cliniche falliscono chiusi. L’account amministratore unico non è rimovibile da questa route.
+Doctor registration is restricted to the administrator. Removing a doctor requires a **mandatory transfer** of all currently assigned patients. Within the same database transaction, active sessions and TOTP challenges for that doctor are revoked. If no historical audit records reference the account, it is physically deleted; otherwise it is soft-deactivated (`active=false`) so audit foreign keys remain intact while subsequent logins and clinical API calls fail closed. The singleton administrator account cannot be removed through this route.
 
 ### 4.3 Doctor pages
 
-Il medico vede solo i pazienti che soddisfano entrambe le condizioni:
+A doctor can view only patients satisfying both conditions simultaneously:
 
-1. assegnazione corrente all’utente autenticato;
-2. paziente operativo (`TRAIN` verificato oppure creato manualmente).
+1. current assignment to the authenticated doctor;
+2. operational patient scope (verified `TRAIN` split or manually created patient).
 
-In pratica sono visibili i 57 soggetti di training e i pazienti manuali. I 15 soggetti di test, e gli importati senza split verificato, restano nel database a fini di valutazione/governance ma sono esclusi da liste operative, conteggi, accesso clinico diretto e transfer operativi. L’assegnazione al singolo medico continua a valere sui pazienti operativi.
+Concretely, the 57 training subjects and manually created patients are visible operationally. The 15 hold-out `TEST` subjects — as well as any imported subjects lacking a verified split — remain stored in the database for evaluation/governance integrity but are strictly excluded from operational lists, counts, direct clinical views, and operational transfers. Per-doctor assignment rules remain enforced across all operational patients.
 
-Il medico può:
+A doctor can:
 
-- creare un paziente manuale (assegnazione derivata dalla sessione);
-- aprire la cartella paziente;
-- aggiungere un assessment manuale (63 chiavi feature);
-- importare valori da JSON;
-- ispezionare i valori per task grafomotorio;
-- richiedere una singola predizione per assessment (con Hard Gate consenso GDPR Art. 6; il salvataggio di un nuovo test avvia automaticamente la predizione e apre una modale non chiudibile accidentalmente);
-- confermare o correggere obbligatoriamente la predizione (`Confirm` / `Correct manually`, con nota clinica motivazionale obbligatoria in caso di correzione) finalizzando atomicamente predizione e feedback immutabile (RF-11);
-- consultare la timeline delle predizioni validate sul paziente (RF-12);
-- eliminare un paziente manuale senza storico di transfer, con conferma esplicita (i test e i risultati collegati vengono eliminati e l’azione va in audit).
+- create a manual patient (ownership derived automatically from the authenticated session);
+- open an assigned patient's clinical folder;
+- create a manual assessment (63 feature keys);
+- import feature measurements from a JSON file;
+- inspect measurements grouped by graphomotor task;
+- request a single prediction per assessment (guarded by the GDPR Art. 6 informed-consent Hard Gate; saving a new assessment automatically triggers prediction and opens a non-dismissible review modal);
+- mandatorily confirm or manually correct the prediction (`Confirm` / `Correct manually`, requiring a non-empty clinical motivation note whenever correcting) to atomically commit both the prediction and immutable clinical feedback (RF-11);
+- consult the patient's validated prediction timeline (RF-12);
+- delete a manually created patient that has no transfer history, upon explicit confirmation (cascading linked assessments/results and recording an audit event).
 
-Per le misure sconosciute si usa `null`. Un test interamente vuoto viene rifiutato. Le frazioni `_pct` devono essere tra 0 e 1. L’imputazione di dati mancanti non garantisce un risultato attendibile: usare acquisizioni complete ove possibile.
+Unknown measurements are represented as `null`. Completely empty assessments are rejected. Percentage fractions (`_pct`) must fall within `[0, 1]`. Median imputation of missing values does not guarantee clinical reliability; complete acquisitions should be preferred whenever available.
 
-### 4.4 Account (medico e amministratore)
+### 4.4 Account (doctor and administrator)
 
-Da **Account**:
+From the **Account** page, both roles can:
 
-- cambio password (min. 12 caratteri) con revoca forzata di tutte le sessioni; al successo l’utente deve rieffettuare il login;
-- enrollment TOTP opzionale (QR Authenticator, secret in chiaro solo in quel passaggio, conferma con codice a 6 cifre); il secret è cifrato a riposo; con 2FA attiva il login è a due passi;
-- disattivazione 2FA con password + codice TOTP correnti.
+- change their password (minimum 12 characters) with forced revocation of all active sessions, requiring re-authentication upon completion;
+- enroll in optional TOTP 2FA (Authenticator QR code, secret displayed in plaintext only during enrollment, confirmed via a 6-digit code); the TOTP secret is encrypted at rest with AES-256-GCM, turning subsequent logins into a two-step flow;
+- disable 2FA by supplying both the current password and a valid TOTP code.
 
-### 4.5 Tema grafico
+### 4.5 Visual theme
 
-L’interfaccia riprende la presentazione del primo deliverable: fondo rosa chiarissimo (`#fff7f7`), titoli e azioni antracite (`#4d4b4b`), pannelli bianchi, bordi sottili e geometrie squadrate. I titoli usano Bebas Neue (distribuzione web regular; il PDF usa anche la variante bold), i testi Open Sauce One. I font arrivano da pacchetti Fontsource in locale, senza richieste a Google Fonts.
+The user interface reflects the visual identity established in the first deliverable presentation: very light rose background (`#fff7f7`), charcoal headings and primary actions (`#4d4b4b`), white surface panels, crisp hairline borders, and squared geometry. Headings use *Bebas Neue* (regular web distribution; the presentation PDF also uses the bold weight), while body copy uses *Open Sauce One*. Fonts are bundled locally via Fontsource packages with zero external requests to Google Fonts.
 
-Gli stili sono separati in `styles/index.css` (token e regole base), `components.css`, `workspace.css` e `login.css`. I colori di errore e conferma restano distinti sul piano semantico; nessuna classe clinica è identificata solo dal colore. Non sono state copiate immagini dal PDF.
+Stylesheets are modularized across `styles/index.css` (design tokens and base rules), `components.css`, `workspace.css`, and `login.css`. Error and confirmation states maintain distinct semantic contrast, and no clinical class is conveyed by color alone. No raster assets were copied from the presentation PDF.
 
 ## 5. JSON assessment import
 
-Il flusso di import è nella cartella paziente e nel form condiviso. Dalla cartella di qualsiasi paziente assegnato (manuale o da dataset) il medico sceglie **Importa JSON** o **Aggiungi test**. Il file è letto nel browser; i valori validi compilano il modulo del nuovo test. Prima del salvataggio il medico conferma il consenso e può correggere i dati importati.
+The import workflow resides inside the patient detail page and shared assessment form. From any assigned patient folder (manual or dataset-seeded), the doctor selects **Import JSON** or **Add test**. The file is parsed client-side in the browser; valid measurements populate the new assessment draft. Before saving, the doctor reviews/edits the imported values and confirms informed consent.
 
 ```text
 Open any assigned patient folder
@@ -227,7 +218,7 @@ Confirm informed consent (Hard Gate)
 Save assessment
 ```
 
-Formato accettato: un oggetto JSON con `features`:
+Accepted payload structure — a single JSON object containing `features`:
 
 ```json
 {
@@ -240,23 +231,23 @@ Formato accettato: un oggetto JSON con `features`:
 }
 ```
 
-I nomi feature sono validati contro `contracts/feature_schema.json`. Sono ammessi numeri finiti e `null`. La UI mappa:
+Feature keys are validated against `contracts/feature_schema.json`. Finite numbers and `null` are accepted. The UI maps prefixes to the three graphomotor tasks:
 
-- `t1_*` → Spirale;
-- `t2_*` → lettera “l” ripetuta;
-- `t3_*` → bigramma “le”.
+- `t1_*` → Spiral;
+- `t2_*` → Repeated letter “l”;
+- `t3_*` → Bigram “le”.
 
-Il browser rifiuta JSON malformato, campi sconosciuti, valori non finiti, percentuali fuori da `0–1` e file > 64 KB. I campi non validi sono elencati in pagina; i campi validi restano in bozza. L’import non salva automaticamente e il file sorgente non viene memorizzato. L’import JSON è disponibile per ogni paziente assegnato in fase di nuovo test, non solo per i pazienti creati a mano.
+The browser rejects malformed JSON, unrecognized keys, non-finite numbers, `_pct` ratios outside `0–1`, and files larger than 64 KB. Invalid fields are reported inline while valid measurements remain prefilled in the draft. Importing never auto-saves to the server, and the raw source file is not persisted. JSON import is available when adding a new test to any assigned operational patient, not only manually created ones.
 
-L’[example JSON](../../examples/manual-patient-test-example.json) contiene tutte le 63 feature e lascia la classificazione al modello.
+The reference [example JSON](../../examples/manual-patient-test-example.json) provides all 63 features and leaves classification entirely to the ML service.
 
-### 5.1 Hard Gate per la privacy (Art. 6 GDPR)
+### 5.1 Privacy Hard Gate (GDPR Art. 6)
 
-Ogni volta che il medico inserisce un vettore di feature — a mano o importando un JSON — è presente una checkbox obbligatoria per la conferma di acquisizione del consenso informato al trattamento dei dati sanitari dal paziente. La stessa conferma è richiesta prima di **Predict**. Senza la spunta attiva, la pressione del pulsante di salvataggio o predizione mostra un messaggio di errore (come mostrato in Figura 3.8), impedendo tecnicamente l’elaborazione di dati senza base giuridica (conformità all’Art. 6 del GDPR). Il testo include un collegamento alla visualizzazione dell’[Art. 6 GDPR](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX%3A32016R0679#d1e1888-1-1). L’API rifiuta le richieste prive di `informedConsent: true`.
+Whenever a clinician submits a feature vector — whether entered manually or imported via JSON — a mandatory checkbox requires explicit confirmation that patient informed consent for health-data processing has been obtained. The same confirmation is required prior to triggering **Predict** on an existing unclassified test. Without checking the consent gate, attempting to save or predict surfaces an explicit validation error, technically preventing data processing without a lawful basis (in compliance with [GDPR Article 6](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A32016R0679)). On the server side, the API rejects any request lacking `informedConsent: true`.
 
 ## 6. Atomic prediction & mandatory feedback flow
 
-Per prevenire incoerenze di audit, sovrascritture silenziose di predizioni precedenti o valutazioni prive di validazione medica (che altererebbero il tasso d’errore per il retraining automatico), la predizione e il feedback clinico seguono un **protocollo atomico a due fasi** accoppiato tramite token firmato **HMAC-SHA256**:
+To prevent audit inconsistencies, silent overwrites of prior predictions, or unvalidated predictions (which would skew error-rate tracking for automatic retraining), prediction and clinical feedback follow a **two-phase atomic protocol** cryptographically coupled via an **HMAC-SHA256** signed token:
 
 ```text
 Doctor UI                    Node Clinical Core                     Python ML             PostgreSQL
@@ -266,183 +257,175 @@ Doctor UI                    Node Clinical Core                     Python ML   
    |-- POST /predict (+GDPR) ------->|---- ownership & IS NULL check -->|--------------------->|
    |                                 |---- POST /predict (63 feat) ---->|                      |
    |                                 |<--- {prediction, model_version} -|                      |
-   |<-- {label, pending_token} ------|  (NON persistito su DB)          |                      |
+   |<-- {label, pending_token} ------|  (NOT persisted in DB yet)       |                      |
    |                                 |                                  |                      |
-   | [Modale Feedback Obbligatoria]  |                                  |                      |
-   | (refresh/annulla = abort pulito)|                                  |                      |
+   | [Mandatory Feedback Modal]      |                                  |                      |
+   | (refresh/cancel = clean abort)  |                                  |                      |
    |                                 |                                  |                      |
-   |-- POST /feedback (+token) ----->|-- verifica HMAC + ownership ---->|                      |
+   |-- POST /feedback (+token) ----->|-- verify HMAC + ownership ------>|                      |
    |                                 |-- TX: UPDATE WHERE NULL + Audit + evaluateTrigger ----->|
    |<-- 200 Committed Assessment ----|                                  |                      |
 ```
 
-1. **Fase 1 — Predizione pendente non persistita (`POST /api/clinical/patients/:patientId/assessments/:assessmentId/predict`, con `informedConsent: true`)**:
-   - Node verifica sessione medico, ownership corrente, Hard Gate consenso e che `assessment.predictedLabel` sia `null` (se già classificato risponde **`409 Conflict`**, imponendo la creazione di un nuovo assessment per ulteriori valutazioni).
-   - Node invoca l’endpoint interno Python `ml:8000/predict` (che valida le 63 feature e applica la pipeline in RAM; se il modello non è disponibile risponde `503` senza classi stub), rivaluta l’ownership e **non scrive ancora sul database**.
-   - Restituisce `{ prediction, label, model_version, predicted_at, pending_token }`, dove `pending_token` (`apps/api/src/security/pendingPrediction.js`) è firmato con **HMAC-SHA256** (chiave da `FIELD_ENCRYPTION_KEY`, `TTL = 30 minuti`, verifica in tempo costante `timingSafeEqual`) e vincolato alla tupla `(patientId, assessmentId, doctorId, prediction, label, modelVersion, predictedAt)`. Se il medico aggiorna la pagina o annulla prima dell’invio del feedback, nessun dato incompleto resta su PostgreSQL.
-2. **Fase 2 — Validazione clinica obbligatoria e commit atomico (`POST .../feedback`)**:
-   - La UI apre una modale non chiudibile tramite backdrop o `Escape` (`dismissible={false}`) con controllo binario (`Conferma` / `Correggi manualmente`). In caso di `CORRECTED`, lo schema Zod (`apps/api/src/validators/clinical.js`) impone la `clinicalLabel` opposta (`H` ↔ `PD`) e una **nota clinica motivazionale obbligatoria** (non vuota, max 500 caratteri).
-   - Verificata la firma HMAC, la scadenza e il binding del `pending_token`, Node apre un’unica transazione PostgreSQL in cui riesegue il controllo fail-closed di ownership, effettua un `updateMany` condizionale protetto da `predictedAt: null, feedbackAt: null` (`409 Conflict` su invii duplicati o concorrenti), salva insieme predizione e feedback immutabile, registra gli eventi audit `PREDICTION_CREATED` e `PREDICTION_CONFIRMED` / `PREDICTION_CORRECTED` e valuta l’innesco automatico del retraining (`retraining.evaluateAndTrigger`).
+1. **Phase 1 — Uncommitted pending prediction (`POST /api/clinical/patients/:patientId/assessments/:assessmentId/predict`, requiring `informedConsent: true`)**:
+   - Node validates the doctor's session, current patient ownership, the GDPR consent Hard Gate, and verifies that `assessment.predictedLabel` is `null` (returning **`409 Conflict`** if already classified, requiring a new assessment for any subsequent evaluation).
+   - Node calls the internal Python endpoint `ml:8000/predict` (which validates all 63 feature keys and runs the in-RAM pipeline; if the model is unavailable, it returns `503` without fabricating stub predictions), re-verifies ownership, and **withholds writing to PostgreSQL**.
+   - Node returns `{ prediction, label, model_version, predicted_at, pending_token }`, where `pending_token` (`apps/api/src/security/pendingPrediction.js`) is signed with **HMAC-SHA256** (key derived from `FIELD_ENCRYPTION_KEY`, `TTL = 30 minutes`, verified in constant time via `timingSafeEqual`) and bound to `(patientId, assessmentId, doctorId, prediction, label, modelVersion, predictedAt)`. If the doctor refreshes the browser or cancels before submitting feedback, zero incomplete prediction state is persisted in PostgreSQL.
+2. **Phase 2 — Mandatory clinical validation and atomic commit (`POST .../feedback`)**:
+   - The UI opens a non-dismissible modal (`dismissible={false}`, disabling backdrop clicks and `Escape`) featuring a segmented toggle (`Confirm` / `Correct manually`). When `CORRECTED` is selected, Zod validation (`apps/api/src/validators/clinical.js`) enforces the opposite `clinicalLabel` (`H` ↔ `PD`) and a **mandatory clinical motivation note** (non-empty, max 500 characters).
+   - Upon verifying the HMAC signature, token expiration, and exact `(patientId, assessmentId, doctorId)` binding, Node executes a single PostgreSQL transaction that performs a fail-closed ownership recheck, runs a conditional `updateMany` guarded by `predictedAt: null, feedbackAt: null` (`409 Conflict` on duplicate or concurrent submissions), persists both prediction and immutable feedback fields together, appends `PREDICTION_CREATED` and `PREDICTION_CONFIRMED` / `PREDICTION_CORRECTED` audit logs, and evaluates automatic retraining thresholds (`retraining.evaluateAndTrigger`).
 
-Il modello iniziale è ricostruito dallo seed versionato con split stratificato 57/15 (`contracts/dataset_split.json`, `random_state=42`) e selezione Mutual Information deterministica. Si tratta di una baseline didattica sul subset PaHaW (circa `F1 ~60.7%` e `Accuracy ~62.3%` in 5-Fold CV sui 58 casi operativi), non di una validazione diagnostica clinica.
+The baseline model is reconstructed from the versioned seed using the stratified 57/15 split (`contracts/dataset_split.json`, `random_state=42`) and deterministic Mutual Information selection. It serves as a didactic baseline on the PaHaW subset (`F1 ~60.7%` and `Accuracy ~62.3%` across 5-Fold CV on the 58 operational cases) and does not represent clinical diagnostic validation.
 
-### 6.1 Asynchronous Retraining Worker, Champion–Challenger Gate e Hot-Swap in RAM (RF-17, SD-03)
+### 6.1 Asynchronous Retraining Worker, Champion–Challenger Gate, and In-RAM Hot-Swap (RF-17, SD-03)
 
-Il servizio isolato `retraining-worker` (`py/worker/retrain_worker.py`) implementa il ciclo di riaddestramento asincrono senza impattare la latenza delle predizioni online:
+The isolated `retraining-worker` service (`py/worker/retrain_worker.py`) implements the asynchronous retraining lifecycle without impacting online prediction latency:
 
-1. **Ingestione esclusiva da DB cifrato (zero CSV nell’immagine)**: prelevato un job `PENDING` (`FOR UPDATE SKIP LOCKED`), il worker interroga PostgreSQL unendo `Assessment` e `Patient`, includendo i soggetti `TRAIN` e gli assessment manuali validati dal medico (`clinicalLabel IN ('H', 'PD')`), ed **escludendo rigorosamente tutti i soggetti `datasetSplit = 'TEST'`** per impedire data leakage sul test hold-out. I vettori `v1.<iv>.<tag>.<ciphertext>` vengono decifrati con `AESGCM` **esclusivamente in RAM**, senza mai scrivere CSV o feature in chiaro su disco o nel `model_registry`.
-2. **Valutazione Champion–Challenger su fold identici**: sugli stessi split stratificati (`StratifiedKFold`, `n_splits=5`, `random_state=42`), il worker valuta il *Champion* attualmente attivo rispetto ai due candidati *Challenger* di progetto (`linear_svm` e `random_forest`, ciascuno con `SimpleImputer(median)` → `StandardScaler` → `SelectKBest(MI, k=20)`).
-3. **Promotion Gate formale anti-regressione**: il miglior Challenger viene promosso solo se soddisfa contemporaneamente:
-   - guadagno minimo di qualità bilanciata: `challenger_f1 >= champion_f1 + 0.01` (`+1%` su `f1_macro`);
-   - guardia di sensibilità clinica sui casi Parkinson: `challenger_recall_pd >= champion_recall_pd - 0.02` (calo massimo tollerato del `2%` sulla recall della classe `PD = 1`).
-4. **Esito e Hot-Swap zero-downtime**:
-   - Se **promosso** (`status = 'SUCCEEDED'`, `promoted = true`), il worker riaddestra il Challenger sull’intero training set aggiornato, salva il nuovo bundle `.joblib` (privo di ID paziente) in `model_registry`, aggiorna atomicamente `active.json` (`os.replace`, preservando il bundle precedente per rollback), invoca `POST http://ml:8000/reload` e registra `RETRAINING_SUCCEEDED`. Nel servizio `ml` (`py/api/api_predict.py`), `_resolve_model_path` confina il percorso dentro `MODEL_REGISTRY_DIR`, verifica la conformità alle 63 feature del contratto e sostituisce il bundle in RAM sotto lock (`_MODEL_LOCK`) senza riavviare il container.
-   - Se **rifiutato** (`status = 'REJECTED'`, `promoted = false`), `model_registry` non viene toccato e `/reload` non viene invocato: il Champion attivo continua a servire traffico senza interruzioni, mentre metriche comparative e motivazione vengono salvate in `RetrainingJob` con audit `RETRAINING_REJECTED`.
+1. **Encrypted DB-only data ingestion (zero CSVs in image)**: after claiming a `PENDING` job (`FOR UPDATE SKIP LOCKED`), the worker queries PostgreSQL joining `Assessment` and `Patient`, including `TRAIN` split subjects and physician-validated manual assessments (`clinicalLabel IN ('H', 'PD')`), while **strictly excluding all `datasetSplit = 'TEST'` subjects** to prevent hold-out data leakage. Encrypted payloads (`v1.<iv>.<tag>.<ciphertext>`) are decrypted with `AESGCM` **strictly in RAM**, never writing CSV files or plaintext clinical features to disk or `model_registry`.
+2. **Champion–Challenger evaluation on identical folds**: across identical stratified folds (`StratifiedKFold`, `n_splits=5`, `random_state=42`), the worker evaluates the currently active *Champion* against both project *Challenger* candidate pipelines (`linear_svm` and `random_forest`, each structured as `SimpleImputer(median)` → `StandardScaler` → `SelectKBest(MI, k=20)`).
+3. **Formal anti-regression Promotion Gate**: the top Challenger is promoted if and only if both criteria hold simultaneously:
+   - minimum balanced quality gain: `challenger_f1 >= champion_f1 + 0.01` (`+1%` on `f1_macro`);
+   - clinical sensitivity guard on Parkinson's cases: `challenger_recall_pd >= champion_recall_pd - 0.02` (maximum tolerated drop of `2%` on `PD = 1` recall).
+4. **Outcome and zero-downtime Hot-Swap**:
+   - If **promoted** (`status = 'SUCCEEDED'`, `promoted = true`), the worker refits the winning Challenger on the full updated training set, writes a versioned `.joblib` bundle (containing zero patient IDs) to `model_registry`, atomically updates `active.json` (`os.replace`, retaining prior bundles for rollback), invokes `POST http://ml:8000/reload`, and logs `RETRAINING_SUCCEEDED`. Inside `ml` (`py/api/api_predict.py`), `_resolve_model_path` enforces directory confinement within `MODEL_REGISTRY_DIR`, verifies exact conformance with the 63-feature contract, and swaps the active bundle in RAM under a thread lock (`_MODEL_LOCK`) without restarting the container.
+   - If **rejected** (`status = 'REJECTED'`, `promoted = false`), `model_registry` remains untouched and `/reload` is not called: the active Champion continues serving traffic uninterrupted, while comparative metrics and plain-language rationale are recorded in `RetrainingJob` alongside audit event `RETRAINING_REJECTED`.
 
-## 7. Gestione della persistenza (Database Layer)
+## 7. Persistence management (Database Layer)
 
 ### 7.1 PostgreSQL (primary + replica)
 
-Il fondamento dell’infrastruttura dati è un cluster PostgreSQL, configurato per garantire
-la ridondanza e la sicurezza del dato. L’architettura implementata traduce in
-pratica il pattern Redundant Storage Architecture attraverso una configurazione Master–Slave Replication:
+The data infrastructure is backed by a PostgreSQL cluster configured for redundancy and data protection, translating the *Redundant Storage Architecture* pattern into a Primary–Replica streaming replication topology:
 
-- **Nodo Primary (Master)**: unica istanza autorizzata alle scritture (INSERT, UPDATE, DELETE). Questo vincolo garantisce la consistenza e previene conflitti di aggiornamento.
-- **Nodo Replica (Slave)**: copia in streaming del Master, dedicata a letture (SELECT) e dimostrazione di bilanciamento read/write. Failover/promotion automatica resta Arch. only.
+- **Primary Node (Master)**: sole instance authorized for write operations (`INSERT`, `UPDATE`, `DELETE`), guaranteeing consistency and preventing write conflicts.
+- **Replica Node (Hot Standby)**: asynchronous streaming replica of the Primary dedicated to read-only inspection (`SELECT`) and read/write separation demonstrations. Automatic failover/promotion remains architectural only.
 
-Clinical & Identity DB: primary–replica PostgreSQL in streaming; l’applicazione scrive sul primary; la replica è in sola lettura.
+At the application layer, sensitive clinical fields (`Patient.name` and `Assessment.features`) as well as TOTP secrets are encrypted with **AES-256-GCM** in Node prior to persistence via Prisma (`FIELD_ENCRYPTION_KEY`, 32 bytes base64-encoded, e.g., `openssl rand -base64 32`). Decryption occurs solely inside the Clinical Core after ownership verification (or in RAM inside the isolated retraining worker). The administrator never receives cleartext features or clinical outcomes. Encrypting these targeted columns preserves relational indexing and administrative metadata queries while protecting health data at rest. Legacy plaintext JSON seed records remain readable for backward compatibility, while all newly created records are encrypted. Environment `.env` files are never committed to version control.
 
-A livello applicativo, i campi clinici sensibili (`Patient.name` e `Assessment.features`) e i secret TOTP sono cifrati con **AES-256-GCM** in Node prima della persistenza tramite Prisma (`FIELD_ENCRYPTION_KEY`, 32 byte in base64, ad esempio `openssl rand -base64 32`). Il decrypt avviene solo nel Clinical Core dopo il controllo di ownership. L’admin non riceve feature né risultati in chiaro. La scelta di questi campi limita l’impatto su query e viste admin. Ogni ulteriore colonna cifrata impedisce la ricerca SQL sul chiaro e aggiunge decrypt in lettura. I dati di seed già presenti in chiaro restano leggibili (compatibilità); i nuovi insert sono cifrati. Il file `.env` non va versionato.
-
-È possibile visualizzare Prisma Studio / DBeaver connesso al database `parkinson`, con le tabelle cliniche popolate, a conferma della catena Backend → PostgreSQL.
-
-`npx prisma studio` all’interno della cartella `apps/api` (con `DATABASE_URL` verso il primary).
+Database tables and encrypted payloads can be inspected locally via Prisma Studio or DBeaver connected to the `parkinson` database (`npx prisma studio` inside `apps/api` pointing `DATABASE_URL` to `127.0.0.1:5432`).
 
 ### 7.2 Prisma models
 
-I modelli principali sono:
+The core relational models are:
 
-- `User`: account medico o amministratore, username, email, password hash, flag `active`, campi TOTP (secret cifrati) e stato 2FA;
-- `Session`: token di sessione in hash e scadenza;
-- `TotpChallenge`: sfida breve in hash dopo password ok quando la 2FA è attiva;
-- `Patient`: codice applicativo, eventuale subject ID dataset, nome opzionale (cifrato), split e medico corrente;
-- `Assessment`: payload feature (cifrato), schema version, source, reference label, campi predizione e feedback clinico;
-- `PatientTransfer`: storico transizioni di ownership;
-- `RetrainingPolicy`: soglie configurabili dall’amministratore per l’innesco automatico del retraining (`minFeedbackCount`, default `10`; `errorRateThreshold`, default `0.6`);
-- `RetrainingJob`: coda persistente e storico audit dei job asincroni (`PENDING`, `RUNNING`, `SUCCEEDED`, `REJECTED`, `FAILED`), motivo d’innesco, metriche comparative *Champion vs. Challenger* (`championScore`, `challengerScore`, `championAccuracy`, `cvAccuracy`), versioni modello, flag `promoted` e motivazione;
-- `AuditLog`: actor, action, target e timestamp.
+- `User`: doctor or administrator account, username, email, bcrypt password hash, `active` flag, encrypted TOTP secret fields, and 2FA status;
+- `Session`: SHA-256 hashed session token and expiration timestamp;
+- `TotpChallenge`: short-lived SHA-256 hashed challenge issued after password verification when 2FA is active;
+- `Patient`: application code (`PAH-xxx`), optional source dataset subject ID, optional encrypted full name, dataset split (`TRAIN` / `TEST` / `null`), and assigned doctor;
+- `Assessment`: encrypted 63-feature payload, schema version, source (`PAHAW_REFERENCE` / `MANUAL`), reference label, prediction fields, and immutable clinical feedback;
+- `PatientTransfer`: immutable audit trail of ownership transitions;
+- `RetrainingPolicy`: administrator-configurable thresholds for automatic retraining triggers (`minFeedbackCount`, default `10`; `errorRateThreshold`, default `0.6`);
+- `RetrainingJob`: persistent asynchronous job queue and audit history (`PENDING`, `RUNNING`, `SUCCEEDED`, `REJECTED`, `FAILED`), trigger reason, *Champion vs. Challenger* comparison metrics (`championScore`, `challengerScore`, `championAccuracy`, `cvAccuracy`), model versions, `promoted` flag, and rationale message;
+- `AuditLog`: actor, action, target identifier, and timestamp.
 
-Il database usa PostgreSQL tramite l’adapter Prisma `pg`. Le modifiche strutturali sono versionate in `apps/api/prisma/migrations` (incluse le migrazioni TOTP MFA e le tre migrazioni additive di governance ML: `retraining_governance`, `retraining_promotion_gate`, `retraining_champion_accuracy`).
+The backend connects to PostgreSQL through the Prisma `pg` driver adapter. Schema changes are versioned under `apps/api/prisma/migrations` (including the TOTP MFA migration and the three additive ML governance migrations: `retraining_governance`, `retraining_promotion_gate`, and `retraining_champion_accuracy`).
 
 ### 7.3 Ownership and transactions
 
-L’ownership del paziente deriva dalla sessione autenticata. Identificativi medico forniti dal client non sono usati come claim di autorizzazione.
+Patient ownership is always derived from the authenticated session; doctor identifiers supplied by the client are never trusted as authorization claims.
 
-Il transfer paziente usa una transazione e un `expectedDoctorId` corrente: l’update riesce solo se l’assegnazione attesa è ancora valida. Storico e audit stanno nella stessa transazione. Così una schermata admin stale non sovrascrive un transfer concorrente.
+Patient transfers execute inside a transaction conditioned on `expectedDoctorId`: the update succeeds only if the expected assignment still holds, writing the transfer record and audit log atomically so a stale admin view cannot overwrite a concurrent transfer.
 
-L’eliminazione di un paziente manuale verifica ownership e storico transfer in transazione. Gli assessment cascano con il paziente; l’azione è registrata in audit.
+Deleting a manual patient verifies ownership and absence of transfer history inside a single transaction; linked assessments cascade and the deletion is recorded in `AuditLog`.
 
-La rimozione medico richiede migrazione pazienti, poi revoca immediata delle sessioni. Account senza storico audit: delete fisico. Account con audit: soft-deactivate in place, così le FK dell’audit restano valide e l’autenticazione successiva è bloccata.
+Removing a doctor enforces prior migration of all assigned patients followed by immediate session revocation: accounts without audit history are physically deleted, whereas accounts referenced by audit entries are soft-deactivated in place so foreign keys remain valid while blocking future authentication.
 
 ### 7.4 Singleton administrator
 
-La migration iniziale aggiunge vincoli per lo slot amministratore e le regole di ruolo (CHECK e trigger PL/pgSQL per il singleton amministrativo e per l’assegnazione a medici attivi). Prisma non rappresenta questi controlli per intero nel modello: le migrazioni che ricostruiscono queste tabelle devono mantenere i vincoli SQL.
+The initial PostgreSQL migration enforces role invariants and the singleton administrator slot via SQL `CHECK` constraints and PL/pgSQL triggers (including active-doctor assignment enforcement). Because Prisma schema syntax does not express custom SQL triggers natively, any future migration reconstructing these tables must preserve those SQL constraints.
 
-Il seed crea l’amministratore e tre medici demo con password da `.env` locale e distribuisce i 72 soggetti fra i tre medici. Esecuzioni successive non sovrascrivono password, assegnazioni o storico già presenti. Le password sono hashed con bcrypt. `.env` e i volumi DB locali non sono versionati.
+The seed script creates the singleton administrator and three demo doctors using passwords from the local `.env` file and distributes the 72 PaHaW subjects across the three doctors. Subsequent seed runs are idempotent and preserve existing credentials, assignments, and clinical histories. Passwords are hashed with `bcrypt` (cost factor 12). `.env` files and local database volumes are excluded from Git.
 
-Account iniziali (password solo locali, non nel repository):
+Initial seeded accounts (passwords configured locally only, never stored in the repository):
 
 - `admin@parkinson.local` — `ADMIN_PASSWORD`;
 - `rossi@parkinson.local`, `bianchi@parkinson.local`, `verdi@parkinson.local` — `DOCTOR_PASSWORD`.
 
-Le password condivise fra i medici del seed sono una facilitazione demo. Prima di un impiego reale servono credenziali individuali e cambio password.
+Shared doctor seed passwords are a local demo convenience; production deployments require individual credentials and immediate password rotation.
 
-Il comando `npm run demo:configure`, dopo seed e migrazioni, imposta gli username `admin`, `medic`, `medic2`, `medic3` (ed eventuali medici aggiuntivi numerati) con password demo condivisa e revoca tutte le sessioni. Non va eseguito su dati reali: lo script è bloccato con `NODE_ENV=production`.
+Running `npm run demo:configure` after migrations and seeding sets convenient demo usernames (`admin`, `medic`, `medic2`, `medic3`, etc.) with a local demo password and revokes active sessions. It must never be executed against real clinical data and fails closed whenever `NODE_ENV=production`.
 
-### 7.5 Versionamento del database
+### 7.5 Database versioning
 
-Le modifiche strutturali si descrivono in `schema.prisma`, poi si genera una nuova migrazione da `apps/api`:
+Structural schema updates are declared in `schema.prisma` and turned into versioned SQL migrations from `apps/api`:
 
 ```sh
-npm run db:migrate -- --name descrizione_modifica
+npm run db:migrate -- --name change_description
 ```
 
-Si versionano schema e cartella delle migrazioni. Il volume Docker conserva i dati PostgreSQL locali. Le migrazioni già presenti si applicano con `npm run db:deploy` dalla radice. Non usare `db push` al posto delle migrazioni. Il versionamento non sostituisce i backup dei dati.
+Both `schema.prisma` and the `migrations/` directory are committed to version control. Docker named volumes persist local PostgreSQL data across container restarts. Existing migrations are applied cleanly via `npm run db:deploy` from the workspace root (`prisma db push` should not be used in place of migrations). Schema versioning does not replace database backups.
 
 ## 8. Security controls in the MVP
 
-I controlli locali implementati includono:
+Implemented defense-in-depth controls include:
 
-- bcrypt password hashing;
-- session token hashed;
-- cookie HttpOnly e SameSite;
-- cookie Secure in production mode (`NODE_ENV=production` abilitato nello stack Compose dietro terminazione HTTPS di NGINX);
-- configurazione `trust proxy` a 1 hop su Express dietro NGINX per preservare l’IP client reale nel rate limiting applicativo;
-- middleware di ruolo admin/doctor;
-- ownership check sulle query cliniche + recheck in write transaction su predict/feedback;
-- request origin checks sulle chiamate API state-changing;
-- limiti di size sul body HTTP/JSON (`64kb` sul bordo TLS NGINX e `32kb` sul parser Express);
-- rate limiting login (API) e rate limiting edge/login (NGINX, RF-22): 10 req/s sul bordo, 1 req/s sul login; oltre soglia NGINX risponde 503;
-- Helmet security headers;
-- validazione Zod;
-- Hard Gate consenso informato (`informedConsent`) su creazione test e predizione (Art. 6 GDPR);
-- workflow clinico atomico a 2 fasi con token pendente firmato **HMAC-SHA256** (`timingSafeEqual`, TTL 30m), singola predizione per assessment (`409 Conflict`) e feedback clinico immutabile con nota obbligatoria sulle correzioni (`PREDICTION_CREATED` + `PREDICTION_CONFIRMED` / `PREDICTION_CORRECTED`);
-- Resource Pooling fisico tra pool online (`ml`: `1.0 CPU / 768M`, mount `model_registry:ro`) e pool batch (`retraining-worker`: `1.0 CPU / 1G`, mount `model_registry:rw`, immagini prive di CSV e decrypt AES-256-GCM solo in RAM) con Promotion Gate anti-regressione *Champion–Challenger*;
-- cambio password con revoca forzata di tutte le sessioni;
-- TOTP MFA opzionale per medico e amministratore (QR Authenticator, secret AES-GCM, challenge di 5 minuti prima della cookie di sessione);
-- rimozione medico con transfer obbligatorio e revoca sessioni (delete o soft-deactivate);
-- audit su registrazioni, transfer, assessment, predizioni, feedback, job di retraining, eventi TOTP e cancellazioni;
-- separazione rigorosa tra viste di governance/metadata admin (zero nomi pazienti o feature cliniche in chiaro) e dati clinici del medico assegnato.
+- `bcrypt` password hashing (cost 12) with dummy-hash comparison to mitigate username timing enumeration;
+- SHA-256 hashed opaque session tokens;
+- `HttpOnly` and `SameSite=Strict` session cookies;
+- `Secure` session cookies enforced in production mode (`NODE_ENV=production` enabled in the Docker Compose stack behind NGINX HTTPS termination);
+- Express `trust proxy` configured to `1` hop behind NGINX to preserve accurate client IPs for application-level rate limiting;
+- dedicated `requireAdmin` / `requireDoctor` RBAC middleware;
+- per-query doctor ownership filtering plus fail-closed ownership rechecks inside write transactions on prediction and feedback;
+- strict `Origin` header validation (`requireTrustedOrigin`) on all state-changing API requests;
+- HTTP/JSON payload size caps (`64kb` at the NGINX TLS edge and `32kb` on the Express JSON parser);
+- dual-layer rate limiting: application login rate limiter (`30 req / 15 min`) and NGINX perimeter rate limiting (RF-22: `10 req/s` edge, `1 req/s` login, returning HTTP `503` when exceeded);
+- `helmet` HTTP security headers;
+- `zod` runtime schema validation on all request payloads and ML responses;
+- GDPR Art. 6 informed-consent Hard Gate (`informedConsent: true`) required on assessment creation and prediction;
+- two-phase atomic clinical workflow using **HMAC-SHA256** signed pending tokens (`timingSafeEqual`, 30m TTL), single prediction per assessment (`409 Conflict`), and immutable clinical feedback with mandatory clinical notes on corrections (`PREDICTION_CREATED` + `PREDICTION_CONFIRMED` / `PREDICTION_CORRECTED`);
+- physical Resource Pooling between the online pool (`ml`: `1.0 CPU / 768M`, `model_registry:ro`) and batch pool (`retraining-worker`: `1.0 CPU / 1G`, `model_registry:rw`, CSV-free images, in-RAM AES-256-GCM decryption) guarded by the *Champion–Challenger* anti-regression Promotion Gate;
+- password change with forced global session revocation;
+- optional TOTP MFA for doctors and administrator (Authenticator QR, AES-256-GCM encrypted secret, 5-minute hashed challenge prior to session cookie issuance);
+- controlled doctor removal requiring mandatory patient transfer and immediate session revocation (hard delete or soft-deactivation);
+- comprehensive audit logging across registrations, transfers, assessments, predictions, feedback, retraining jobs, TOTP events, and deletions;
+- strict separation between zero-cleartext administrative governance/metadata views and assigned clinician data.
 
-Il perimetro locale è approssimato da NGINX (HTTPS/TLS, rate limiting documentato in `deploy/nginx/nginx.conf`, reverse proxy verso Clinical Core & Auth). WAF gestito, mTLS east–west, monitoring esterno di uptime e deployment Kubernetes restano architetturali o pending.
+To satisfy RF-22, the sole public entry point of the Compose stack is the NGINX reverse proxy, terminating HTTPS/TLS on port `443` and forwarding traffic over the internal Compose network to Clinical Core & Auth (`api:3001`). For local demonstrations, `mkcert` generates a certificate signed by a locally trusted development CA for `127.0.0.1` / `localhost` so browsers validate the TLS chain without warnings. Certificate files (`server.crt` / `server.key`) are gitignored and mounted read-only (`:ro`) into the NGINX container (a local development mechanism distinct from production Let's Encrypt or enterprise PKI certificates). Port `80` issues a permanent `301` redirect to HTTPS. Neither `api` nor `ml` publishes host ports, and `APP_ORIGIN` is pinned to `https://127.0.0.1`.
 
-Per soddisfare RF-22 l’ingresso pubblico dello stack Compose è il reverse proxy NGINX, che termina HTTPS/TLS sulla porta 443 e inoltra il traffico al Clinical Core & Auth (`api:3001`) sulla rete interna. Il certificato dimostrativo è generato con mkcert: una CA di sviluppo locale firma un certificato per `127.0.0.1` / `localhost`, così il browser mostra il lucchetto senza una CA pubblica. I file `server.crt` / `server.key` sono montati in sola lettura nel container NGINX e non sono versionati come segreti di produzione. È un meccanismo locale e didattico, non un certificato di produzione (Let’s Encrypt o PKI aziendale). HTTP sulla porta 80 risponde con redirect 301 verso HTTPS. API e ML non sono pubblicati sull’host: restano sulla rete Compose. `APP_ORIGIN=https://127.0.0.1`.
+### 8.1 Stack hardening and security patching (Late-2026 CVE alignment)
 
-### 8.1 Hardening dello stack e patch di sicurezza (allineamento CVE fine 2026)
+Following the introduction of the **6-container** architecture (incorporating `retraining-worker` and the shared Model Registry) and an initial baseline scan conducted via **`docker scout quickview`** across the local images (`parkinson-api:mvp`, `parkinson-ml:mvp`, `parkinson-retraining:mvp`, `parkinson-nginx:mvp`, and `postgres:16`), an in-depth *Software Composition Analysis* (SCA), End-of-Life (EOL) lifecycle review, and runtime configuration audit was performed against cybersecurity advisories disclosed through late 2026.
 
-A seguito dell’introduzione dell’architettura a **6 container** (incluso `retraining-worker` e Model Registry condiviso) e di una prima scansione di baseline eseguita con **`docker scout quickview`** sulle immagini locali (`parkinson-api:mvp`, `parkinson-ml:mvp`, `parkinson-retraining:mvp`, `parkinson-nginx:mvp`, `postgres:16`), è stata condotta un’analisi approfondita di *Software Composition Analysis* (SCA), verifica del ciclo di vita (EOL) e revisione delle configurazioni runtime rispetto ai bollettini CVE pubblicati nell’autunno–dicembre 2026.
+The assessment showed that the primary residual risks resided not in the Node/React domain logic, but in the **perimeter and database infrastructure images**, the **runtime coupling between the reverse proxy and Express**, and **Python dependency / Git repository hygiene**. Accordingly, the following immediate patches (**P0** critical/high and **P1** dependency/repository hardening) were applied:
 
-L’analisi ha evidenziato come il rischio residuo principale non risiedesse nella logica di dominio Node/React, bensì nello **strato infrastrutturale perimetrale e database**, nell’**accoppiamento runtime tra reverse proxy ed Express** e nell’**igiene delle dipendenze Python e del repository**. Sono state quindi applicate le seguenti patch immediate (**P0** critiche/alte e **P1** di hardening dipendenze e repository):
-
-| Priorità | Componente / File modificati | Stato precedente (Baseline) | Patch applicata | Razionale tecnico rispetto allo stato dell’arte e ai CVE H2 2026 |
+| Priority | Component / Modified Files | Previous State (Baseline) | Applied Patch | Technical Rationale vs. Project Baseline & Late-2026 CVEs |
 | :--- | :--- | :--- | :--- | :--- |
-| **P0** | **Edge Proxy NGINX**<br>`deploy/nginx/Dockerfile`<br>`deploy/nginx/nginx.conf` | `FROM nginx:1.27-alpine`; nessun cap body sul proxy TLS | `FROM nginx:1.30.8-alpine` + `client_max_body_size 64k;` | Il ramo mainline `1.27` è **End-of-Life (EOL)** e non riceve patch per le vulnerabilità critiche di memory corruption/RCE divulgate a novembre 2026 (`CVE-2026-123007`, `CVE-2026-123633`, `CVE-2026-121810`, `CVE-2026-123634`, oltre a `CVE-2025-23419`). Pur non abilitando HTTP/2 o HTTP/3 in `nginx.conf`, l’unico servizio esposto sul perimetro pubblico (`:80`/`:443`, RF-22) deve poggiare su un ramo Stable supportato (`1.30.8`), filtrando già sul bordo TLS payload superiori a 64 KB prima del forwarding verso Node.js. |
-| **P0** | **PostgreSQL & isolamento porte**<br>`deploy/docker-compose.yml` | Tag mobile `postgres:16` con porte `0.0.0.0:5432` e `0.0.0.0:5433` | Pin a `postgres:16.16` (primary e replica) e binding `127.0.0.1:5432` / `127.0.0.1:5433` | Il security release PostgreSQL del 12 novembre 2026 (`16.16`) risolve **52 CVE** (38 High, inclusi `CVE-2026-6460` CVSS 8.8 RCE per *type confusion* e `CVE-2026-6467` su `search_path`). Il tag generico `postgres:16` consentiva l’uso involontario di immagini locali pre-patch in cache, mentre il binding predefinito su `0.0.0.0` esponeva il DBMS sulla rete locale dell’host. Il vincolo esplicito a `127.0.0.1` chiude la superficie di rete esterna mantenendo operativi `db:seed`, `demo:configure` e Prisma Studio in locale. |
-| **P0** | **Modalità produzione Compose, cookie `Secure` e `trust proxy`**<br>`deploy/docker-compose.yml`<br>`apps/api/src/app.js` | `NODE_ENV: development` nel servizio `api` di Compose; `trust proxy` assente | `NODE_ENV: production` + `TRUST_PROXY: '1'` e `app.set('trust proxy', 1)` | In precedenza `docker-compose.yml` sovrascriveva `ENV NODE_ENV=production` del `Dockerfile` con `development`: ciò disabilitava l’attributo `Secure` sul cookie di sessione nonostante l’accesso avvenisse in HTTPS via NGINX (`https://127.0.0.1`) e disattivava la guardia di blocco in `configure-demo.js`. Inoltre, senza `trust proxy` a 1 hop, `express-rate-limit` v8 ignorava `X-Forwarded-For` attribuendo a tutti i client l’IP interno del container `nginx`, con rischio di *lockout* collettivo (DoS applicativo su tutti i medici) dopo 30 login errati da un singolo attaccante. |
-| **P1** | **Dipendenze Python ML / Worker**<br>`deploy/retraining/requirements.txt`<br>`requirements.txt` | `cryptography==44.0.2` nel worker; `starlette` non fissata esplicitamente | `cryptography==51.0.1` nel worker; pin esplicito `starlette==1.10.0` nell’API ML | `cryptography 44.0.2` rientra nelle versioni affette da `CVE-2026-69247` (High, Bleichenbacher oracle su PKCS#7/S/MIME), `CVE-2026-69249` (DoS validazione catene X.509) e `CVE-2026-69248`. Nel progetto il worker invoca esclusivamente la primitiva AEAD `AESGCM` sui payload del DB (nessun vettore di exploit runtime su PKCS#7 o X.509), ma l’aggiornamento a `51.0.1` rimuove le vulnerabilità dagli scanner SCA/container senza impatti sull’API crittografica su Python 3.12. Analogamente, bloccare `starlette==1.10.0` garantisce in modo deterministico l’immunità a `CVE-2026-48710` (*"BadHost"*, `< 1.0.1`) e `CVE-2026-48817` (`< 1.1.0`). |
-| **P1** | **Igiene repository Git**<br>`.gitignore` + indice Git | `apps/api/prisma/dev.db` tracciato in Git | Regole `*.db`, `*.db-shm`, `*.db-wal` in `.gitignore` e `git rm --cached` | Impedisce che file SQLite di sviluppo locale — potenzialmente popolati con hash password, segreti TOTP o record clinici simulati durante i test — vengano committati o diffusi nella cronologia del repository. |
+| **P0** | **NGINX Edge Proxy**<br>`deploy/nginx/Dockerfile`<br>`deploy/nginx/nginx.conf` | `FROM nginx:1.27-alpine`; no body cap at TLS edge | `FROM nginx:1.30.8-alpine` + `client_max_body_size 64k;` | Mainline branch `1.27` is **End-of-Life (EOL)** and unpatched upstream against critical memory-corruption/RCE advisories disclosed in November 2026 (`CVE-2026-123007`, `CVE-2026-123633`, `CVE-2026-121810`, `CVE-2026-123634`, as well as `CVE-2025-23419`). Even though HTTP/2 and HTTP/3 are not enabled in `nginx.conf`, the sole publicly exposed perimeter node (`:80`/`:443`, RF-22) must run an actively supported Stable branch (`1.30.8`) and reject payloads exceeding 64 KB at the TLS edge before proxying to Node.js. |
+| **P0** | **PostgreSQL & port isolation**<br>`deploy/docker-compose.yml` | Floating tag `postgres:16` bound to `0.0.0.0:5432` and `0.0.0.0:5433` | Pinned `postgres:16.16` (primary & replica) bound to `127.0.0.1:5432` / `127.0.0.1:5433` | The PostgreSQL security release of November 12, 2026 (`16.16`) patches **52 CVEs** (38 High, including `CVE-2026-6460` CVSS 8.8 RCE via type confusion and `CVE-2026-6467` extension `search_path` privilege escalation). Using floating `postgres:16` risked retaining cached pre-patch local images, while default `0.0.0.0` port mappings exposed the DBMS to the host LAN. Binding strictly to `127.0.0.1` eliminates external network exposure while preserving local `db:seed`, `demo:configure`, and Prisma Studio workflows. |
+| **P0** | **Compose production mode, `Secure` cookies & `trust proxy`**<br>`deploy/docker-compose.yml`<br>`apps/api/src/app.js` | `NODE_ENV: development` on Compose `api`; `trust proxy` unset | `NODE_ENV: production` + `TRUST_PROXY: '1'` and `app.set('trust proxy', 1)` | Previously, `docker-compose.yml` overrode the Dockerfile's `ENV NODE_ENV=production` with `development`, stripping the `Secure` flag from session cookies despite HTTPS access via NGINX (`https://127.0.0.1`) and bypassing the production guard in `configure-demo.js`. Furthermore, without `trust proxy` set to 1 hop, `express-rate-limit` v8 ignored `X-Forwarded-For` and attributed every client request to the internal `nginx` container IP, allowing 30 failed logins from a single attacker to lock out all clinicians platform-wide (application DoS). |
+| **P1** | **Python ML / Worker dependencies**<br>`deploy/retraining/requirements.txt`<br>`requirements.txt` | `cryptography==44.0.2` in worker; `starlette` unpinned transitively | `cryptography==51.0.1` in worker; explicit `starlette==1.10.0` in ML API | `cryptography 44.0.2` falls within ranges affected by `CVE-2026-69247` (High, PKCS#7/S/MIME Bleichenbacher oracle), `CVE-2026-69249` (X.509 chain validation DoS), and `CVE-2026-69248`. Although the worker invokes solely the `AESGCM` AEAD primitive on encrypted DB rows (no runtime exploit path via PKCS#7 or X.509), upgrading to `51.0.1` clears container SCA findings cleanly with zero API changes on Python 3.12. Similarly, explicitly pinning `starlette==1.10.0` deterministically locks in immunity against `CVE-2026-48710` (*"BadHost"*, `<= 1.0.0`) and `CVE-2026-48817` (`< 1.1.0`). |
+| **P1** | **Git repository hygiene**<br>`.gitignore` + Git index | `apps/api/prisma/dev.db` tracked in Git | Added `*.db`, `*.db-shm`, `*.db-wal` to `.gitignore` and ran `git rm --cached` | Prevents local development SQLite databases — potentially populated with test password hashes, TOTP secrets, or simulated clinical records — from being committed or leaked in repository history. |
 
-#### Valutazione dei componenti già conformi (nessun aggiornamento invasivo necessario)
+#### Assessment of already compliant components (no invasive upgrades required)
 
-Per evitare modifiche ridondanti o rischi di regressione su dipendenze già sicure (*principio di intervento minimo motivato*), l’audit ha confermato che lo stack applicativo JavaScript/Python bloccato nei lockfile è **già protetto** rispetto alle principali campagne di vulnerabilità del 2026:
+Following the principle of minimal justified intervention to avoid unnecessary regression risk, the audit confirmed that the JavaScript and Python application packages locked in the repository are **already protected** against the major 2026 vulnerability campaigns:
 
-- **React (`19.3.1` risolto in `package-lock.json`)**: non richiede interventi rispetto alla vulnerabilità critica `CVE-2026-126187` (CVSS 9.5, RCE su React Server Components, novembre 2026) per doppia ragione: l’architettura frontend è una SPA puramente client-side priva di pacchetti RSC (`react-server-dom-*`) e `npm ci` installa già la release patchata `19.3.1`.
-- **Vite (`7.3.8` risolto in `package-lock.json`)**: già superiore alla versione `7.3.7` che chiude i CVE 2026 del dev server (`CVE-2026-39365`, `CVE-2026-112946`, `CVE-2026-112945`); inoltre in sviluppo è vincolato a `--host 127.0.0.1` e nel container di produzione non è presente (build statica multistadio servita da Express/NGINX).
-- **Express `5.3.0`, Helmet `8.3.0`, Prisma `7.10.1`, `pg` `8.23.1`, Zod `4.6.7`, `bcryptjs` `3.0.3`**: versioni allineate allo stato dell’arte corrente nel lockfile, accompagnate da validazione strutturale degli schemi e assenza di query SQL concatenate.
+- **React (`19.3.1` resolved in `package-lock.json`)**: requires no action regarding the critical `CVE-2026-126187` advisory (CVSS 9.5, unauthenticated RCE in React Server Components, November 2026) for two independent reasons: the frontend is a purely client-side SPA with zero RSC packages (`react-server-dom-*`), and `npm ci` already installs the patched `19.3.1` release.
+- **Vite (`7.3.8` resolved in `package-lock.json`)**: already above the `7.3.7` patch threshold addressing the 2026 dev-server advisories (`CVE-2026-39365`, `CVE-2026-112946`, `CVE-2026-112945`); moreover, local dev scripts bind strictly to `--host 127.0.0.1` and Vite is absent at runtime in production (multi-stage static asset build served by Express/NGINX).
+- **Express `5.3.0`, Helmet `8.3.0`, Prisma `7.10.1`, `pg` `8.23.1`, Zod `4.6.7`, `bcryptjs` `3.0.3`**: all locked to current patched versions, backed by strict schema validation and parameterized SQL queries throughout.
 
 ## 9. Local startup
 
-L’applicazione richiede Node.js `>=22.12.0` (verificato con Node 24.14.1) e un virtualenv Python. Dalla root del repository: `npm ci`, copiare `apps/api/.env.example` in `apps/api/.env`, impostare `FIELD_ENCRYPTION_KEY` e password seed distinte (`ADMIN_PASSWORD`, `DOCTOR_PASSWORD`, min. 12 caratteri).
+The application requires Node.js `>=22.12.0` (verified up to Node 24.x) and a Python 3.12+ virtual environment. From the repository root: run `npm ci`, copy `apps/api/.env.example` to `apps/api/.env`, and configure `FIELD_ENCRYPTION_KEY` alongside distinct `ADMIN_PASSWORD` and `DOCTOR_PASSWORD` values (minimum 12 characters each).
 
-Stack Docker a 6 container (percorso consigliato), dopo aver fermato eventuali `parkinson-api` / `parkinson-ml` avviati a mano. Le credenziali DB stanno in `deploy/.env`. Ordine di avvio orchestrato tramite healthcheck: Postgres primary healthy, poi `postgres-replica` e `ml`, poi `retraining-worker` e `api`, infine `nginx`.
+6-container Docker Compose stack (recommended path), after stopping any manually started `parkinson-api` / `parkinson-ml` containers. Database credentials reside in `deploy/.env`. Healthcheck-orchestrated startup order: PostgreSQL primary healthy → `postgres-replica` and `ml` → `retraining-worker` and `api` → `nginx`.
 
 ```sh
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up --build -d
 ```
 
-- HTTPS edge: `https://127.0.0.1` (NGINX `1.30.8-alpine` → `api:3001` in `NODE_ENV=production`, certificato mkcert / self-signed);
-- HTTP `:80` → redirect HTTPS;
-- PostgreSQL `16.16` primary/replica vincolati al solo loopback host `127.0.0.1:5432` / `127.0.0.1:5433` per tooling admin;
-- API e ML non pubblicati sull’host.
+- HTTPS edge: `https://127.0.0.1` (NGINX `1.30.8-alpine` → `api:3001` running with `NODE_ENV=production`, `mkcert` / self-signed certificate);
+- HTTP `:80` → `301` redirect to HTTPS;
+- PostgreSQL `16.16` primary/replica bound strictly to host loopback `127.0.0.1:5432` / `127.0.0.1:5433` for administrative tooling;
+- API and ML services unexposed on the host.
 
-Dopo il primo avvio Docker, o con il database ancora vuoto, seed e demo dalla root con Postgres raggiungibile su `localhost:5432`:
+After initial Docker startup (or against an empty database), run seeding and optional local demo credential setup from the host root with PostgreSQL reachable on `127.0.0.1:5432`:
 
 ```sh
 npm run db:seed
 npm run demo:configure
 ```
 
-Se il volume primary esisteva già senza utente `replicator`, il ruolo si crea una volta e la replica si riavvia:
+If an older primary volume already existed without the `replicator` role, create it once and recreate the replica container:
 
 ```sh
 docker compose -f deploy/docker-compose.yml exec postgres \
@@ -453,9 +436,9 @@ docker compose -f deploy/docker-compose.yml exec postgres psql -U user -c "SELEC
 docker compose -f deploy/docker-compose.yml up -d --force-recreate postgres-replica
 ```
 
-La replica è in recovery se `SELECT pg_is_in_recovery();` sulla porta `5433` restituisce `t`.
+Replication is active in hot-standby recovery when `SELECT pg_is_in_recovery();` on port `5433` returns `t`.
 
-Solo database, senza API e ML nel Compose: `docker compose -f deploy/docker-compose.yml up -d postgres`, poi sviluppo locale.
+For database-only Docker with local Node/Python processes (`docker compose -f deploy/docker-compose.yml up -d postgres`):
 
 ```sh
 npm run db:generate
@@ -463,7 +446,7 @@ npm run db:deploy
 npm run db:seed
 ```
 
-Preparare il modello e avviare l’inferenza (PowerShell; su Linux/macOS usare `.venv/bin/python`):
+Prepare the baseline ML artifact and start local inference (PowerShell; on Linux/macOS use `.venv/bin/python`):
 
 ```powershell
 python -m venv .venv
@@ -472,27 +455,27 @@ npm run ml:prepare
 npm run ml:dev
 ```
 
-Avvio web in un secondo terminale:
+Start the web workspace in a second terminal:
 
 ```sh
 npm run dev
 ```
 
-Dev senza Compose: frontend `http://127.0.0.1:5173` (anche `http://localhost:5173`), Node `http://127.0.0.1:3001` (`/api`), Python ML `http://127.0.0.1:8000`. Il servizio Python ascolta solo in loopback; Node usa `ML_API_URL` (default lo stesso indirizzo) ed è l’unico caller. Il frontend usa lo stesso origin delle API tramite il proxy Vite. Per un origin diverso si aggiorna `APP_ORIGIN`: le richieste di scrittura con origine differente vengono rifiutate.
+Standalone development without Compose runs the frontend on `http://127.0.0.1:5173` (or `http://localhost:5173`), Node API on `http://127.0.0.1:3001` (`/api`), and Python ML on `http://127.0.0.1:8000`. The Python service binds strictly to loopback; Node calls it via `ML_API_URL` as the sole caller. Vite proxies `/api` requests under the same origin; changing the frontend origin requires updating `APP_ORIGIN`, as state-changing requests from untrusted origins fail closed with `403`.
 
 ## 10. Verification status
 
-Il repository può contenere test backend/browser locali esclusi dai commit secondo il workflow di progetto. L’implementazione è stata verificata localmente con:
+The implementation has been verified locally across:
 
-- unit e integration test Node (`7/7` passati in `fieldCrypto.test.js` e `clinicalImmutability.test.js`: round-trip AES-256-GCM, protocollo atomico a 2 fasi con `pendingToken` HMAC-SHA256, rifiuto `400` su token manomessi o correzioni prive di nota clinica, blocco `409 Conflict` su doppie predizioni o doppi feedback e verifica di `trust proxy` in modalità sviluppo/produzione);
-- build React di produzione;
-- verifica end-to-end sui **6 container** Docker Compose `healthy` dietro `https://127.0.0.1`:
-  - flusso Medico: import JSON a 63 feature → consenso GDPR Art. 6 → salvataggio e auto-predict → modale obbligatoria di feedback → abort pulito su refresh senza scritture pendenti → commit atomico e aggiornamento timeline;
-  - flusso Admin: trigger manuale di retraining → 5-Fold CV isolata in `retraining-worker` su 58 casi cifrati letti da PostgreSQL → valutazione *Champion vs. Challenger* (`F1 60.7% vs. 60.7%`, `Accuracy 62.3% vs. 62.3%`) → esito conservativo `REJECTED` con mantenimento del Champion in RAM senza downtime;
-- enrollment/login TOTP e rimozione medico con revoca sessioni;
-- baseline di scansione vulnerabilità (`docker scout quickview`) seguita dall’applicazione e verifica delle patch P0/P1 di fine 2026 (sezione 8.1).
+- Node unit and integration tests (`7/7` passing across `fieldCrypto.test.js` and `clinicalImmutability.test.js`: AES-256-GCM round-trip, two-phase atomic lifecycle via HMAC-SHA256 `pendingToken`, `400` rejection on tampered tokens or `CORRECTED` feedback missing a clinical note, `409 Conflict` enforcement on duplicate predictions or feedback, plus Express `trust proxy` verification across development and production modes);
+- production React static bundle build (`npm run build`);
+- end-to-end verification across all **6 `healthy` Docker Compose containers** behind `https://127.0.0.1`:
+  - Doctor flow: 63-feature JSON import → GDPR Art. 6 consent → save and auto-predict → mandatory non-dismissible Feedback modal → clean abort on browser refresh with zero uncommitted DB writes → atomic commit and timeline update;
+  - Admin flow: manual retraining trigger → isolated 5-Fold CV in `retraining-worker` over 58 encrypted PostgreSQL cases → *Champion vs. Challenger* gate evaluation (`F1 60.7% vs. 60.7%`, `Accuracy 62.3% vs. 62.3%`) → conservative `REJECTED` outcome preserving the active Champion in RAM with zero downtime;
+- TOTP MFA enrollment/login and controlled doctor removal with immediate session revocation;
+- container vulnerability baseline (`docker scout quickview`) followed by application and verification of the late-2026 P0/P1 security patches (Section 8.1).
 
-Comandi:
+Verification commands:
 
 ```sh
 npm test
@@ -501,34 +484,32 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-I test backend e browser usano database temporanei e non modificano il database locale dell’app. I test browser avviano servizi dedicati sulle porte 5175 e 3002 e non vanno puntati a un deployment reale.
+Backend and browser test suites run against isolated temporary/mock stores without mutating the local application database. Browser E2E tests launch dedicated instances on ports `5175` and `3002` and must never target a production deployment.
 
-Test Python del servizio di predizione:
+Python prediction service tests:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s py -p test_predict.py
 ```
 
-Per servire la build frontend dallo stesso processo Node:
+To serve the compiled frontend bundle directly from the Node process on local loopback (`APP_ORIGIN=http://localhost:3001`):
 
 ```sh
 npm run build
 npm start
 ```
 
-In quel caso `APP_ORIGIN=http://localhost:3001`. Il server locale ascolta soltanto su loopback.
-
-Eventuali file di test solo-locali non fanno parte del deliverable versionato.
+Any local-only scratch test scripts remain excluded from the versioned deliverable.
 
 ## 11. Current limitations and next integration points
 
-- La replica PostgreSQL è dimostrativa (streaming read-only); failover automatico non è implementato.
-- Le metriche dashboard sono process-local e si azzerano al restart di Node. Latenza API, percentuale senza 5xx e tempo dall’avvio non certificano SLA cloud, disponibilità esterna o affidabilità clinica.
-- Il modello locale è ricostruito dallo seed ed evoluto tramite retraining controllato: le metriche di cross-validation (`F1 ~60.7%`, `Accuracy ~62.3%` sui 58 casi operativi) riflettono il ridotto subset didattico PaHaW e non costituiscono validazione diagnostica clinica.
-- I soggetti di training servono alla demo applicativa; i 15 soggetti `TEST` sono rigorosamente esclusi sia dalle viste cliniche sia dalle query SQL del `retraining-worker`.
-- La risposta di inferenza contiene classe e model version, senza probabilità calibrata.
-- Il password recovery non è implementato; cambio password e TOTP MFA opzionale sono disponibili.
-- Workflow atomico di feedback clinico obbligatorio (RF-11), retraining asincrono con gate *Champion–Challenger* (RF-17) e timeline predizioni (RF-12) sono operativi; l’acquisizione grafomotoria raw da tavoletta resta fuori dalla web app.
-- Nel runtime locale Compose il `retraining-worker` effettua polling su PostgreSQL ogni 5 secondi (`RETRAIN_POLL_SECONDS=5`); nel target Kubernetes tale componente si mappa 1-a-1 su pod effimeri `batch/v1 Job` on-demand, eliminando l’overhead a riposo.
-- Lo stack Docker Compose a 6 container include NGINX TLS (`mkcert`) + rate limit (RF-22) ed è già stato allineato alle patch P0/P1 sui CVE critici di fine 2026 (`nginx:1.30.8-alpine`, `postgres:16.16` confinato su `127.0.0.1`, `NODE_ENV=production` + `trust proxy`, `cryptography==51.0.1`, `starlette==1.10.0`). Il successivo passaggio di hardening P2/orchestrazione comprenderà: migrazione degli stage runtime a basi `slim` con direttive `USER` non-root e riesecuzione di Docker Scout, firma HMAC dei bundle `.joblib` prima di `joblib.load()`, manifest Kubernetes (`Ingress`, `Deployments + HPA`, `batch/v1 Job`, `PVC`, `StatefulSet`, `NetworkPolicy`, mTLS east–west), benchmark `wrk` e aggiornamento pianificato da Node.js 22 Maintenance LTS (EOL 30 aprile 2027) a Node.js 24 LTS.
-- Disponibilità esterna, durata outage e conformità SLA cloud non sono misurate dal processo attuale.
+- PostgreSQL streaming replication is demonstrative (read-only hot standby); automatic failover/promotion is not implemented in Compose.
+- Dashboard telemetry metrics are process-local and reset on Node restarts; API latency samples, non-5xx ratio, and process uptime do not certify cloud SLA compliance, external availability, or clinical efficacy.
+- The local ML model is reconstructed from the versioned seed and evolved via gated retraining: cross-validation metrics (`F1 ~60.7%`, `Accuracy ~62.3%` on 58 operational cases) reflect the small didactic PaHaW subset and do not constitute clinical diagnostic validation.
+- Training subjects are visible operationally for application demonstrations, whereas all 15 `TEST` subjects remain strictly excluded from both clinical endpoints and `retraining-worker` SQL queries.
+- Inference responses return predicted class and model version hash without calibrated probability scores.
+- Self-service password recovery is not implemented; authenticated password rotation and optional TOTP MFA are available.
+- The atomic mandatory clinical feedback workflow (RF-11), asynchronous retraining with *Champion–Challenger* gating (RF-17), and prediction timeline (RF-12) are fully operational; raw digitizer tablet acquisition remains outside the web application scope.
+- In local Docker Compose, `retraining-worker` polls PostgreSQL every 5 seconds (`RETRAIN_POLL_SECONDS=5`); in the target Kubernetes architecture this maps 1-to-1 onto ephemeral on-demand `batch/v1 Job` pods, eliminating idle polling overhead.
+- The 6-container Docker Compose stack includes NGINX TLS (`mkcert`) + rate limiting (RF-22) and has been patched against critical late-2026 CVEs (`nginx:1.30.8-alpine`, `postgres:16.16` bound to `127.0.0.1`, `NODE_ENV=production` + `trust proxy`, `cryptography==51.0.1`, `starlette==1.10.0`). The upcoming P2 hardening and orchestration milestone will cover: migrating runtime Dockerfile stages to `slim` bases with non-root `USER` directives and re-running Docker Scout, HMAC cryptographic signing of `.joblib` artifacts prior to `joblib.load()`, Kubernetes manifests (`Ingress`, `Deployments + HPA`, `batch/v1 Job`, `PVC`, `StatefulSet`, `NetworkPolicy`, East–West mTLS), `wrk` stress benchmarks, and planned runtime migration from Node.js 22 Maintenance LTS (EOL April 30, 2027) to Node.js 24 LTS.
+- External availability monitoring, outage duration measurement, and formal cloud SLA certification are outside the local Compose runtime.
