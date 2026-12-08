@@ -36,7 +36,7 @@ The **ML engine is internal** to the system and does not appear as an actor; sim
 | RF-08 | Feature Validation            | The API must reject unexpected keys or non-compliant values and apply an explicit policy on missing values.                                                             | Must     | MVP                                | Unknown feature → error; missing/NaN policy defined and tested.                    |
 | RF-09 | Prediction Request            | An authorized Doctor must be able to request an H/PD classification on the selected patient.                                                                            | Must     | MVP                                | Valid request with available model returns compliant class.                        |
 | RF-10 | Result Recording              | A valid prediction must produce a persisted report associated with the patient, with timestamp and model version.                                                       | Must     | MVP                                | Report available in the history of the correct patient.                            |
-| RF-11 | Clinical Feedback             | The Doctor must confirm or report an error on a prediction for their patient.                                                                              | Should   | Arch.; Optional MVP                | Feedback linked to the specific prediction and doctor.                             |
+| RF-11 | Clinical Feedback             | The Doctor must confirm or report an error on a prediction for their patient.                                                                                           | Should   | Arch.; Optional MVP                | Feedback linked to the specific prediction and doctor.                             |
 | RF-12 | Prediction History            | The Doctor should be able to view the history of reports/predictions of their own patients.                                                                             | Should   | MVP                                | Search and detail respect ownership.                                               |
 | RF-13 | Versioned ML I/O Contract     | The system must adopt the canonical set of 63 features from the schema file, vectorized in deterministic order by the server, and document the request/response format. | Must     | MVP                                | Schema–pipeline–API correspondence, automatable test.                              |
 | RF-14 | ML Pipeline                   | The pipeline must include imputation, standardization, filter feature selection (Mutual Information), and classifier.                                                   | Must     | MVP                                | Serialized bundle includes all trained steps.                                      |
@@ -87,7 +87,7 @@ The **ML engine is internal** to the system and does not appear as an actor; sim
 
 ## 6. User Stories and Acceptance Criteria (Gherkin)
 
-User stories align technical development with clinical/governance value. Format: *As a \<role\>, I want \<capability\>, so that \<benefit\>*. Acceptance criteria use Given–When–Then.
+User stories align technical development with clinical/governance value. Format: *As a role, I want capability, so that benefit*. Acceptance criteria use Given–When–Then.
 
 ### US-01 — Clinically authorized prediction
 
@@ -98,6 +98,8 @@ User stories align technical development with clinical/governance value. Format:
 - **A (valid owned request):** Given I am authenticated as Doctor and owner of patient P, When I submit 63 schema-valid features, Then I receive `prediction`, `label`, and `model_version`, and the report is persisted on P (design target ≤ 1 s end-to-end).
 - **B (ownership denied):** Given I am not the owner of P, When I call predict on P, Then the API returns 403, writes a rejection audit, and performs no inference.
 - **C (model unavailable):** Given the serialized model is not loaded, When I request a prediction, Then the system returns an explicit error (e.g. 503) and never invents a class.
+
+
 
 ### US-02 — Ownership isolation and patient migration
 
@@ -110,6 +112,8 @@ User stories align technical development with clinical/governance value. Format:
 - **C (admin cleartext ban):** The Administrator UI/API never exposes clinical features or prediction outcomes in cleartext (RNF-15).
 If we want to set a trust boundary, only the Infrastructure operator, he is outside the scope of the application role
 
+
+
 ### US-03 — Clinical feedback and governance metric
 
 **Story:** As a Local Doctor, I want to confirm or correct a prediction on my patient, so that the clinically validated error rate can feed conditional retraining.
@@ -118,6 +122,8 @@ If we want to set a trust boundary, only the Infrastructure operator, he is outs
 
 - **A (scope):** Only the current owner may submit feedback; each event is linked to the specific report and its `model_version`.
 - **B (metric):** The confirm/correct feedbacks enter the error-rate denominator; predictions without feedback are excluded are not accepted.
+
+
 
 ### US-04 — Conditional retraining governance (Arch.)
 
@@ -128,6 +134,8 @@ If we want to set a trust boundary, only the Infrastructure operator, he is outs
 - **A (trigger):** Given at least **N ≥ 10** feedbacks on the active model version and `validated_error_rate ≥ 60%`, When the policy is satisfied, Then the Retraining Worker starts in the batch pool (RF-17).
 - **B (isolation / hot-swap):** Publication uses the Model Registry hot-swap; the online prediction path is not degraded (RF-18, RNF-07).
 - **C (monitoring):** The admin dashboard shows job state and active `model_version` only—no clinical payloads.
+
+
 
 ### US-05 — Online elasticity (Arch.)
 
