@@ -77,5 +77,10 @@ export function decryptPatientName(name) {
 
 export function decryptAssessment(assessment) {
   if (!assessment) return assessment;
-  return { ...assessment, features: decryptJson(assessment.features) };
+  return {
+    ...assessment,
+    features: decryptJson(assessment.features),
+    // feedbackNote: AES-256-GCM at rest (D-02); plaintext only after ownership-gated reads
+    feedbackNote: assessment.feedbackNote == null ? assessment.feedbackNote : decryptString(assessment.feedbackNote),
+  };
 }

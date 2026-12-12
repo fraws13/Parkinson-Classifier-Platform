@@ -104,6 +104,7 @@ GRANT USAGE ON SCHEMA public, integration_fixture TO it_application;
 GRANT SELECT, UPDATE (used) ON integration_fixture.run TO it_application;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO it_application;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO it_application;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO it_application;
 """, encoding='ascii')
     source = (ROOT / 'deploy/nginx/nginx.conf').read_text(encoding='utf-8-sig')
     redirect = 'return 301 https://$host$request_uri;'
@@ -166,7 +167,24 @@ def check_logs(stack, variables, results, add):
     add('D-07', 'security', status(not any(leaks.values())), {'matching_lines': leaks})
 
 
+def apply_schema(stack, variables):
+    """Run migrate-and-grant as the bootstrap DB role (I-02). API CMD is node-only."""
+    bootstrap_url = (
+        f'postgresql://{variables["TEST_BOOTSTRAP_USER"]}:{variables["TEST_DB_PASSWORD"]}'
+        f'@postgres:5432/{variables["TEST_DB_NAME"]}'
+    )
+    stack.compose(
+        'run', '--rm', '--no-deps',
+        '-e', f'DATABASE_URL={bootstrap_url}',
+        '-e', 'APP_DB_USER=it_application',
+        '-e', f'APP_DB_PASSWORD={variables["TEST_APP_DB_PASSWORD"]}',
+        'api', 'node', 'migrate-and-grant.mjs',
+        timeout=120,
+    )
+
+
 def run_checks(stack, args, variables, marker, results, add):
+    apply_schema(stack, variables)
     fixture = json.dumps({'project': stack.project, 'marker': marker, 'password': variables['TEST_ADMIN_PASSWORD']})
     bootstrap = (DIRECTORY / 'bootstrap-admin.mjs').read_text(encoding='utf-8')
     stack.exec('api', 'node', '--input-type=module', '-', data='globalThis.integrationFixture = ' + fixture + ';\n' + bootstrap,

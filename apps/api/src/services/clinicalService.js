@@ -18,6 +18,22 @@ function revealPatient(patient) {
   return revealed;
 }
 
+const PREDICTION_UNAVAILABLE = 'Test o paziente non disponibile: verifica l’assegnazione corrente.';
+
+/** Audit ownership denial without revealing whether the IDs were unknown (same 404 body). */
+async function denyPredictionIfExists(db, { doctorId, patientId, assessmentId }) {
+  const exists = await db.assessment.findFirst({
+    where: { id: assessmentId, patientId },
+    select: { id: true },
+  });
+  if (exists) {
+    await db.auditLog.create({
+      data: { actorId: doctorId, action: 'PREDICTION_DENIED', targetId: patientId },
+    });
+  }
+  return { status: 404, error: PREDICTION_UNAVAILABLE };
+}
+
 export function createClinicalService(db, inference, retraining = null) {
   return {
     async listPatients(doctorId) {
@@ -100,7 +116,10 @@ export function createClinicalService(db, inference, retraining = null) {
     },
     async predict(patientId, assessmentId, doctorId) {
       const assessment = await db.assessment.findFirst({ where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients } } });
-      if (!assessment) return { status: 404, error: 'Test o paziente non disponibile: verifica l’assegnazione corrente.' };
+      if (!assessment) {
+        // RF-05 / D-05.PREDICT: ownership denial when the assessment exists but is not assigned to this doctor.
+        return denyPredictionIfExists(db, { doctorId, patientId, assessmentId });
+      }
       if (assessment.predictedAt != null || assessment.prediction != null || assessment.predictedLabel != null) {
         return { status: 409, error: 'Questo test è già stato classificato. Per una nuova valutazione crea un nuovo test.' };
       }
@@ -111,7 +130,9 @@ export function createClinicalService(db, inference, retraining = null) {
         where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients } },
         select: { predictedAt: true, prediction: true, predictedLabel: true },
       });
-      if (!stillOwned) return { status: 404, error: 'Test o paziente non disponibile: verifica l’assegnazione corrente.' };
+      if (!stillOwned) {
+        return denyPredictionIfExists(db, { doctorId, patientId, assessmentId });
+      }
       if (stillOwned.predictedAt != null || stillOwned.prediction != null || stillOwned.predictedLabel != null) {
         return { status: 409, error: 'Questo test è già stato classificato. Per una nuova valutazione crea un nuovo test.' };
       }
@@ -207,7 +228,7 @@ export function createClinicalService(db, inference, retraining = null) {
               : {}),
             feedbackKind: body.kind,
             clinicalLabel,
-            feedbackNote: body.note || null,
+            feedbackNote: body.note ? encryptString(body.note) : null,
             feedbackAt: new Date(),
           },
         });

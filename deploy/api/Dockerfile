@@ -18,6 +18,7 @@ COPY apps/web/package.json apps/web/
 RUN npm ci -w apps/api --include=dev
 COPY apps/api apps/api
 COPY contracts contracts
+COPY deploy/api/migrate-and-grant.mjs /app/apps/api/migrate-and-grant.mjs
 COPY --from=web-build /src/apps/web/dist /app/apps/web/dist
 RUN test -f /app/apps/web/dist/index.html
 WORKDIR /app/apps/api
@@ -26,4 +27,5 @@ ENV HOST=0.0.0.0
 ENV PORT=3001
 ENV NODE_ENV=production
 EXPOSE 3001
-CMD ["sh", "-c", "npx prisma migrate deploy && node src/server.js"]
+# Node is PID 1 (graceful SIGTERM / X-05). Schema changes run in the one-shot `migrate` service.
+CMD ["node", "src/server.js"]
