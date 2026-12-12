@@ -30,3 +30,4 @@ PaHaW/
 #tutte le cartelle di pycache
 __pycache__/
 node_modules
+/tests/integration/results/

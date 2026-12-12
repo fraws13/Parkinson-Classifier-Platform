@@ -202,6 +202,56 @@ test('second assessment on same patient can be classified and reviewed independe
   assert.equal(fb2.assessment.clinicalLabel, 'PD');
 });
 
+test('foreign predict writes PREDICTION_DENIED and skips inference', async () => {
+  let inferenceCalls = 0;
+  const { db, auditLogs } = createMockDb([
+    {
+      id: 'ass-b',
+      patientId: 'pat-b',
+      doctorId: 'doc-b',
+      features: encryptJson({ t1_duration_ms: 1000 }),
+      prediction: null,
+      predictedLabel: null,
+      modelVersion: null,
+      predictedAt: null,
+      feedbackKind: null,
+      clinicalLabel: null,
+      feedbackNote: null,
+      feedbackAt: null,
+    },
+  ]);
+
+  const service = createClinicalService(db, {
+    async predict() {
+      inferenceCalls += 1;
+      return { prediction: 1, label: 'PD', model_version: 'svm_v1' };
+    },
+  });
+
+  const denied = await service.predict('pat-b', 'ass-b', 'doc-a');
+  assert.equal(denied.status, 404);
+  assert.equal(inferenceCalls, 0);
+  assert.equal(auditLogs.length, 1);
+  assert.deepEqual(auditLogs[0], {
+    actorId: 'doc-a',
+    action: 'PREDICTION_DENIED',
+    targetId: 'pat-b',
+  });
+});
+
+test('predict on unknown assessment does not write PREDICTION_DENIED', async () => {
+  const { db, auditLogs } = createMockDb([]);
+  const service = createClinicalService(db, {
+    async predict() {
+      throw new Error('unexpected inference');
+    },
+  });
+
+  const missing = await service.predict('pat-missing', 'ass-missing', 'doc-a');
+  assert.equal(missing.status, 404);
+  assert.equal(auditLogs.length, 0);
+});
+
 test('clinicalFeedback validator requires note on CORRECTED and keeps it optional on CONFIRMED', () => {
   const confirmedOk = clinicalFeedback.safeParse({ kind: 'CONFIRMED' });
   assert.equal(confirmedOk.success, true);

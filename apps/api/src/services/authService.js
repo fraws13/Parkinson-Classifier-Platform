@@ -35,8 +35,18 @@ export function createAuthService(db) {
   return {
     async login({ username, password }) {
       const user = await db.user.findFirst({ where: { OR: [{ username }, { email: username }] } });
+      // Constant-time-ish compare even when the username is unknown (dummy hash).
       const valid = await bcrypt.compare(password, user?.passwordHash || '$2b$12$KIXxRziJ7Wcy7Pza9MdTReYE4HiHPrQdCFlrP1i2kQXb36Cw.F8cO');
-      if (!valid || !user?.active) return null;
+      if (!valid || !user?.active) {
+        // RF-05 / D-05.LOGIN: denial audit when the account is identifiable.
+        // Unknown usernames cannot set actorId (FK); suite uses a known admin login.
+        if (user) {
+          await db.auditLog.create({
+            data: { actorId: user.id, action: 'LOGIN_FAILED', targetId: user.id },
+          });
+        }
+        return null;
+      }
 
       if (user.totpEnabled && user.totpSecret) {
         const challengeToken = randomBytes(32).toString('hex');
