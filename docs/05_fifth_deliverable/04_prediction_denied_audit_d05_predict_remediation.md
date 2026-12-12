@@ -83,8 +83,7 @@ python -B tests/integration/run.py run --mode manual --api-role application --st
 
 ## 6. Residual work for Deliverable 5
 
-1. **`C-US-01.B` / `C-US-02.A`** — return **403** on ownership denial per D2 (vs current 404), or update the documented contract.
-2. Continue **Task E2** image slim/non-root + Docker Scout *AFTER*, then Kubernetes (`Tasks F–H`).
+See the microtask backlog: `05_remaining_microtasks.md` (blocks A–F). Immediate next: **`C-US-*` (403)** then Task E2 Scout AFTER and Kubernetes.
 
 Prior D5 items: `01_…` (I-02/X-05), `02_…` (D-02), `03_…` (D-05.LOGIN).
 
