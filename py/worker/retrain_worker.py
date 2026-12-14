@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import time
 import urllib.request
 from datetime import datetime, timezone
@@ -437,19 +438,33 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any]) -> None:
 
 
 def main() -> None:
+    # PID 1 drains a claim already in progress, including publication and commit.
+    stopping = False
+
+    def request_stop(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, request_stop)
+    os.umask(0o027)  # New registry files are readable by ML, writable only by the worker.
     db_url = os.environ["DATABASE_URL"]
     ensure_registry_seeded()
     print(f"[retraining-worker] Ready. Polling {POLL_SECONDS}s, registry={REGISTRY_DIR}", flush=True)
-    while True:
+    while not stopping:
         try:
             with psycopg.connect(db_url) as conn:
+                if stopping:
+                    break
                 job = _claim_next_job(conn)
                 if job:
                     process_job(conn, job)
                     continue
         except Exception as exc:
             print(f"[retraining-worker] Poll error: {exc}", flush=True)
-        time.sleep(POLL_SECONDS)
+        # Bound idle shutdown latency without changing the database poll interval.
+        deadline = time.monotonic() + POLL_SECONDS
+        while not stopping and (remaining := deadline - time.monotonic()) > 0:
+            time.sleep(min(remaining, 0.25))
 
 
 if __name__ == "__main__":

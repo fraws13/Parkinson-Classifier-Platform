@@ -85,11 +85,36 @@ services:
         condition: service_healthy
     restart: 'no'
 
+  # Migrate fresh and legacy root-owned registries before either service opens them.
+  # One fixed mount, no application environment, network or recursive chown.
+  registry-init:
+    build:
+      context: ..
+      dockerfile: deploy/retraining/Dockerfile
+      target: registry-init
+    image: parkinson-registry-init:mvp
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt: ['no-new-privileges:true']
+    volumes:
+      - model_registry:/app/model_registry:rw
+    restart: 'no'
+
   ml:
     build:
       context: ..
       dockerfile: deploy/ml/Dockerfile
     image: parkinson-ml:mvp
+    depends_on:
+      registry-init:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
     environment:
       MODEL_REGISTRY_DIR: /app/model_registry
     volumes:
@@ -123,6 +148,12 @@ services:
       context: ..
       dockerfile: deploy/retraining/Dockerfile
     image: parkinson-retraining:mvp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    stop_grace_period: 60s
     env_file:
       - ../apps/api/.env
     environment:
@@ -140,6 +171,8 @@ services:
           cpus: '1.0'
           memory: 1G
     depends_on:
+      registry-init:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
       ml:
