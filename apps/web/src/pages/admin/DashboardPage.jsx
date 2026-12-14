@@ -252,8 +252,11 @@ export default function DashboardPage() {
                   const deltaF1 = hasF1 ? (job.challengerScore - job.championScore) * 100 : null;
                   const hasAcc = job.championAccuracy != null && job.cvAccuracy != null;
                   const deltaAcc = hasAcc ? (job.cvAccuracy - job.championAccuracy) * 100 : null;
+                  const f1Improved = deltaF1 != null && deltaF1 >= 1;
                   const explanation = job.status === 'SUCCEEDED'
-                    ? 'Il nuovo modello ha ottenuto prestazioni migliori rispetto a quello precedente ed è stato attivato automaticamente senza interruzioni del servizio.'
+                    ? (f1Improved
+                      ? 'Il nuovo modello ha ottenuto prestazioni migliori rispetto a quello precedente ed è stato attivato automaticamente senza interruzioni del servizio.'
+                      : 'Il nuovo modello è stato attivato (hot-swap senza interruzioni). F1 e accuratezza risultano sostanzialmente invariate rispetto al modello precedente (delta ≈ 0).')
                     : job.status === 'REJECTED'
                       ? 'Il nuovo modello testato non ha superato il modello attuale (serve almeno +1% su F1 senza peggiorare la sensibilità sui casi Parkinson). Per sicurezza il modello attuale è rimasto attivo.'
                       : job.status === 'PENDING' || job.status === 'RUNNING'
@@ -291,26 +294,30 @@ export default function DashboardPage() {
                             <span>Qualità bilanciata (F1)</span>
                             <strong>
                               {job.challengerScore != null ? `${(job.challengerScore * 100).toFixed(1)}%` : '—'}
-                              {deltaF1 !== null && (
-                                <em className={`retrain-delta ${deltaF1 > 0 ? 'pos' : ''}`}>
-                                  {deltaF1 >= 0 ? ` +${deltaF1.toFixed(1)}%` : ` ${deltaF1.toFixed(1)}%`}
-                                </em>
-                              )}
                             </strong>
                           </div>
                           <div className="retrain-metric">
                             <span>Accuratezza</span>
                             <strong>
                               {job.cvAccuracy != null ? `${(job.cvAccuracy * 100).toFixed(1)}%` : '—'}
-                              {deltaAcc !== null && (
-                                <em className={`retrain-delta ${deltaAcc > 0 ? 'pos' : ''}`}>
-                                  {deltaAcc >= 0 ? ` +${deltaAcc.toFixed(1)}%` : ` ${deltaAcc.toFixed(1)}%`}
-                                </em>
-                              )}
                             </strong>
                           </div>
                         </div>
                       </div>
+                      {(deltaF1 !== null || deltaAcc !== null) && (
+                        <div className="retrain-deltas" aria-label="Differenza rispetto al modello precedente">
+                          {deltaF1 !== null && (
+                            <span className={`retrain-delta-chip ${deltaF1 > 0 ? 'pos' : deltaF1 < 0 ? 'neg' : 'flat'}`}>
+                              Δ F1 {deltaF1 >= 0 ? '+' : ''}{deltaF1.toFixed(1)} pt
+                            </span>
+                          )}
+                          {deltaAcc !== null && (
+                            <span className={`retrain-delta-chip ${deltaAcc > 0 ? 'pos' : deltaAcc < 0 ? 'neg' : 'flat'}`}>
+                              Δ Accuratezza {deltaAcc >= 0 ? '+' : ''}{deltaAcc.toFixed(1)} pt
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="retrain-job-meta">
                         <span>Addestrato su <strong>{job.datasetSize ?? '—'}</strong> casi</span>
                         <span>Feedback analizzati: <strong>{job.feedbackCount}</strong></span>

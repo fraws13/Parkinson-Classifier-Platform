@@ -41,7 +41,7 @@ python -B tests/integration/run.py run --mode manual --api-role application --st
 | --- | --- | --- |
 | **A1–A4** | **Done — keep HTTP 404** (fail-closed ownership contract) | `08_ownership_denial_404_contract.md`; D2 US-01.B / US-02.A revised; suite `C-US-*` assert 404 |
 | **A3** | **Done — `PATIENT_ACCESS_DENIED`** su GET / delete / assessment / feedback se il paziente (o assessment) esiste ma non è del medico | `clinicalService.js`; `KNOWN_OUTCOMES`; unit test |
-| **A5** | Rebuild immagini + suite `manual` + `automatic` `--api-role application --strict` | `exit_code: 0` (o solo SKIPPED ammessi); salvare `tests/integration/results/…` |
+| **A5** | **Done** — Rebuild immagini + suite `manual` + `automatic` `--api-role application --strict` | `exit_code: 0`; PASS 43 / FAIL 0 / BLOCKED 0 / SKIPPED 4 — `parkinson-it-262af62d…` (manual), `parkinson-it-fc2fe5e2…` (automatic) in `tests/integration/results/` |
 
 > Decisione: **non** migrare a 403 (evita oracle di esistenza/ownership). Dettaglio in `08_ownership_denial_404_contract.md`.
 
@@ -116,7 +116,7 @@ Allineati a RF-21, RNF-08 e forecast D4 (`kind` multi-node).
 | --- | --- | --- |
 | **E1** | Indice D5 che elenca note `01`–`0N` + stato PASS/FAIL suite | questo file aggiornato o `00_index.md` |
 | **E2** | Effort/variance D5 (ore consuntivo vs forecast D4) | `08_effort…` o sezione in relazione finale |
-| **E3** | Dry-run demo 8–10 min (Compose + K8s healing + Scout before/after + Dashboard **C13** + DoS vs HPA) | checklist timing |
+| **E3** | Dry-run demo 8–10 min (Compose + K8s healing + Scout before/after + Dashboard **C13** + DoS vs HPA) | checklist timing; promozione modello: `09_retraining_promotion_demo_runbook.md` |
 | **E4** | AI logs / RNF-19: sessione D5 registrata | template in `docs/ai_logs/` |
 | **E5** | **Obbligatorio — CSA STAR / CCM (metodologia seminario corso)** — 4 passi: | capitolo relazione D5 completo |
 | **E5.1** | Shared Responsibility Model + GDPR Art. 32 / Art. 82 (Controller medico-struttura vs Processor SaaS) | sezione SRM |
@@ -143,7 +143,7 @@ Allineati a RF-21, RNF-08 e forecast D4 (`kind` multi-node).
 ## 9. Ordine consigliato
 
 ```text
-A (C-US 404 contract done → suite green A5)
+A (Done: C-US 404 + A5 suite green)
   → B (E2 slim/non-root + secrets tmpfs B5 + Scout AFTER)
     → C (K8s: C1 → C1b metrics-server → C2/B5 secrets → … → C7/C7b → C8*)
       → D (D1a DoS perimetro ≠ D1b carico legittimo + HPA profiles)
@@ -161,7 +161,7 @@ Vincoli operativi:
 
 ## 10. Definition of Done (Deliverable 5 “chiuso” minimo corso)
 
-- [ ] Suite Antonio: nessun FAIL obbligatorio (`C-US-*` allineati al contratto 404; verificare con **A5**).
+- [x] Suite Antonio: nessun FAIL obbligatorio (`C-US-*` allineati al contratto 404; **A5** green manual+automatic).
 - [ ] Scout BEFORE (D4) + AFTER (D5) con delta e rationale residue; immagini non-root.
 - [ ] Secrets via file/tmpfs (Compose + K8s), non solo ENV.
 - [ ] Cluster K8s + **metrics-server** + Ingress TLS; demo delete-pod app (**C10**) e evidenza PVC/DB (**C4b**/**C10b**).
@@ -182,6 +182,7 @@ Vincoli operativi:
 | `docs/02_second_deliverable/01_requirements…` RF-21–23, acceptance | Blocchi C–D |
 | `docs/02_second_deliverable/02_cloud architecture.md` (minacce) | raccordo **E5.2** |
 | `docs/05_fifth_deliverable/07_container_compromise_blast_radius.md` | blast radius per container → **E5** / **C9** |
+| `docs/05_fifth_deliverable/09_retraining_promotion_demo_runbook.md` | demo Champion–Challenger + `--force-promote` (**E3**) |
 | Seminario corso CSA / CCM (matrice Threats vs CCM) | **E5** |
 | Controlli CCM → tool | **F1–F4** |
 

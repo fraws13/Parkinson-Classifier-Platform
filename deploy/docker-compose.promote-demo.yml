@@ -1,0 +1,15 @@
+# Override didattico: disattiva di fatto il Promotion Gate per forzare SUCCEEDED.
+# NON usare in produzione / non citare come comportamento “normale” del gate.
+#
+# Attiva:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.promote-demo.yml --env-file deploy/.env up -d retraining-worker
+# Ripristina soglie di default:
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d retraining-worker
+
+services:
+  retraining-worker:
+    environment:
+      # -1 ⇒ la condizione F1 (challenger >= champion + delta) è sempre vera
+      RETRAIN_MIN_F1_DELTA: '-1'
+      # 1 ⇒ la guardia sul recall PD non blocca la demo
+      RETRAIN_MAX_RECALL_DROP: '1'

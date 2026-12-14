@@ -97,6 +97,35 @@
 .retrain-metric strong { color: var(--graphite); }
 .retrain-delta { font-style: normal; font-size: 9px; color: var(--muted); font-weight: 600; }
 .retrain-delta.pos { color: #3f6339; }
+.retrain-deltas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.retrain-delta-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  color: var(--muted);
+}
+.retrain-delta-chip.pos {
+  background: color-mix(in srgb, #3f6339 16%, transparent);
+  color: #2f4a2b;
+}
+.retrain-delta-chip.neg {
+  background: color-mix(in srgb, #8b3a3a 14%, transparent);
+  color: #6b2a2a;
+}
+.retrain-delta-chip.flat {
+  background: color-mix(in srgb, var(--muted) 18%, transparent);
+  color: var(--text, #2a2a2a);
+}
 .retrain-job-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 10px; color: var(--muted); margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .retrain-job-meta strong { color: var(--graphite); }
 .retrain-explanation { margin-top: auto; padding: 12px 14px; border-left: 3px solid var(--graphite); background: #f5efef; font-size: 10px; line-height: 1.65; color: #544c4c; }
