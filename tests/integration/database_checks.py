@@ -13,7 +13,7 @@ PSQL = ('sh', '-ec', 'exec psql -X -qtA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -
 KNOWN_OUTCOMES = {
     'LOGIN_OK': 'success', 'LOGIN_TOTP_OK': 'success', 'LOGIN_TOTP_REQUIRED': 'pending',
     'LOGIN_TOTP_FAILED': 'denied', 'LOGIN_FAILED': 'denied', 'AUTHENTICATION_FAILED': 'denied',
-    'PREDICTION_DENIED': 'denied',
+    'PREDICTION_DENIED': 'denied', 'PATIENT_ACCESS_DENIED': 'denied',
     'ASSESSMENT_CREATED': 'success', 'DOCTOR_DEACTIVATED': 'success', 'DOCTOR_DELETED': 'success',
     'DOCTOR_REGISTERED': 'success', 'PATIENT_CREATED': 'success', 'PATIENT_DELETED': 'success',
     'PATIENT_TRANSFERRED': 'success', 'PREDICTION_CREATED': 'success', 'PREDICTION_CORRECTED': 'success',

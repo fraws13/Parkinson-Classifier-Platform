@@ -573,7 +573,10 @@ def main():
         with check('C-' + spec, 'documentation') as e:
             require(*(operation in OPERATIONS for operation in operations))
             e['observed'] = {operation: OPERATIONS[operation] for operation in operations}
-            expect(all(status == 403 for status in e['observed'].values()), 'D2 specifies HTTP 403')
+            # D5 fail-closed contract: uniform 404 avoids ownership/existence oracles (see
+            # docs/05_fifth_deliverable/08_ownership_denial_404_contract.md).
+            expect(all(status == 404 for status in e['observed'].values()),
+                   'D5 ownership denial contract specifies HTTP 404 (fail-closed)')
     check_rate_limit()
     for test_id, reason in {
         'S-11': 'Targeted exploit reproduction is outside scope',

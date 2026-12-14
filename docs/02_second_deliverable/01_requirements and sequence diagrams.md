@@ -96,7 +96,7 @@ User stories align technical development with clinical/governance value. Format:
 **Acceptance criteria:**
 
 - **A (valid owned request):** Given I am authenticated as Doctor and owner of patient P, When I submit 63 schema-valid features, Then I receive `prediction`, `label`, and `model_version`, and the report is persisted on P (design target ≤ 1 s end-to-end).
-- **B (ownership denied):** Given I am not the owner of P, When I call predict on P, Then the API returns 403, writes a rejection audit, and performs no inference.
+- **B (ownership denied):** Given I am not the owner of P, When I call predict on P, Then the API returns **404** with a generic unavailable message (fail-closed; no existence/ownership oracle), writes a rejection audit, and performs no inference. *(D5 revision of the earlier “403” wording — see `docs/05_fifth_deliverable/08_ownership_denial_404_contract.md`.)*
 - **C (model unavailable):** Given the serialized model is not loaded, When I request a prediction, Then the system returns an explicit error (e.g. 503) and never invents a class.
 
 
@@ -107,7 +107,7 @@ User stories align technical development with clinical/governance value. Format:
 
 **Acceptance criteria:**
 
-- **A (revocation):** Given the transfer of patient P from A to B has committed, When A attempts read or predict on P, Then the API returns 403.
+- **A (revocation):** Given the transfer of patient P from A to B has committed, When A attempts read or predict on P, Then the API returns **404** with a generic unavailable message (fail-closed). *(D5 revision — see `docs/05_fifth_deliverable/08_ownership_denial_404_contract.md`.)*
 - **B (new owner):** Given the same transfer has committed, When B opens P, Then access is allowed.
 - **C (admin cleartext ban):** The Administrator UI/API never exposes clinical features or prediction outcomes in cleartext (RNF-15).
 If we want to set a trust boundary, only the Infrastructure operator, he is outside the scope of the application role
@@ -203,7 +203,7 @@ sequenceDiagram
     alt Doctor not owner or not authorized
         DB-->>API: Ownership absent
         API->>DB: Writes rejection audit (RF-05)
-        API-->>UI: 403 Forbidden
+        API-->>UI: 404 Not Found (generic; fail-closed — D5)
         UI-->>Medico: Access denied
     else Doctor is owner
         DB-->>API: Ownership confirmed
@@ -281,7 +281,7 @@ sequenceDiagram
     API->>DB: Verifies current ownership
     DB-->>API: Current owner = DoctorB
     API->>DB: Writes access denied audit (RF-05)
-    API-->>UI: 403 Forbidden
+    API-->>UI: 404 Not Found (generic; fail-closed — D5)
     UI-->>DoctorA: Access denied (RF-03)
 
     DoctorB->>UI: Opens assigned patient P

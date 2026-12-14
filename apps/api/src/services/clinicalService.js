@@ -19,8 +19,22 @@ function revealPatient(patient) {
 }
 
 const PREDICTION_UNAVAILABLE = 'Test o paziente non disponibile: verifica l’assegnazione corrente.';
+const MANUAL_PATIENT_UNAVAILABLE = 'Paziente manuale non disponibile.';
 
-/** Audit ownership denial without revealing whether the IDs were unknown (same 404 body). */
+/** RF-05: audit ownership denial only when the patient row exists (no spam on random IDs). */
+async function denyPatientAccessIfExists(db, { doctorId, patientId }) {
+  const exists = await db.patient.findFirst({
+    where: { id: patientId },
+    select: { id: true },
+  });
+  if (exists) {
+    await db.auditLog.create({
+      data: { actorId: doctorId, action: 'PATIENT_ACCESS_DENIED', targetId: patientId },
+    });
+  }
+}
+
+/** Audit prediction denial without revealing whether the IDs were unknown (same 404 body). */
 async function denyPredictionIfExists(db, { doctorId, patientId, assessmentId }) {
   const exists = await db.assessment.findFirst({
     where: { id: assessmentId, patientId },
@@ -64,7 +78,10 @@ export function createClinicalService(db, inference, retraining = null) {
         where: { id: patientId, doctorId, ...operationalPatients },
         include: { assessments: { orderBy: { createdAt: 'desc' } } },
       });
-      if (!patient) return null;
+      if (!patient) {
+        await denyPatientAccessIfExists(db, { doctorId, patientId });
+        return null;
+      }
       return { patient: revealPatient(patient), featureSchema: { version: schema.version, feature_names: schema.feature_names } };
     },
     createPatient(body, doctorId) {
@@ -86,7 +103,10 @@ export function createClinicalService(db, inference, retraining = null) {
           where: { id: patientId, doctorId, sourceSubjectId: null, ...operationalPatients },
           select: { id: true },
         });
-        if (!patient) return { status: 404, error: 'Paziente manuale non disponibile.' };
+        if (!patient) {
+          await denyPatientAccessIfExists(tx, { doctorId, patientId });
+          return { status: 404, error: MANUAL_PATIENT_UNAVAILABLE };
+        }
 
         const transferCount = await tx.patientTransfer.count({ where: { patientId } });
         if (transferCount > 0) {
@@ -101,7 +121,10 @@ export function createClinicalService(db, inference, retraining = null) {
     createAssessment(patientId, body, doctorId) {
       return db.$transaction(async tx => {
         const patient = await tx.patient.findFirst({ where: { id: patientId, doctorId, ...operationalPatients } });
-        if (!patient) return null;
+        if (!patient) {
+          await denyPatientAccessIfExists(tx, { doctorId, patientId });
+          return null;
+        }
         const assessment = await tx.assessment.create({
           data: {
             patientId,
@@ -162,7 +185,18 @@ export function createClinicalService(db, inference, retraining = null) {
         const assessment = await tx.assessment.findFirst({
           where: { id: assessmentId, patientId, patient: { doctorId, ...operationalPatients } },
         });
-        if (!assessment) return { status: 404, error: 'Test o paziente non disponibile: verifica l’assegnazione corrente.' };
+        if (!assessment) {
+          const exists = await tx.assessment.findFirst({
+            where: { id: assessmentId, patientId },
+            select: { id: true },
+          });
+          if (exists) {
+            await tx.auditLog.create({
+              data: { actorId: doctorId, action: 'PATIENT_ACCESS_DENIED', targetId: patientId },
+            });
+          }
+          return { status: 404, error: PREDICTION_UNAVAILABLE };
+        }
         if (assessment.feedbackKind || assessment.feedbackAt) {
           return { status: 409, error: 'Il feedback clinico per questo test è già stato registrato e non può essere modificato. Per una nuova valutazione crea un nuovo test.' };
         }

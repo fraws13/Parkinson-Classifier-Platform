@@ -202,6 +202,56 @@ test('second assessment on same patient can be classified and reviewed independe
   assert.equal(fb2.assessment.clinicalLabel, 'PD');
 });
 
+function createPatientAccessMock(patients) {
+  const auditLogs = [];
+  const db = {
+    patient: {
+      async findFirst({ where, include } = {}) {
+        const row = patients.find(patient => {
+          if (where.id !== undefined && patient.id !== where.id) return false;
+          if (where.doctorId !== undefined && patient.doctorId !== where.doctorId) return false;
+          if (where.sourceSubjectId === null && patient.sourceSubjectId != null) return false;
+          return true;
+        });
+        if (!row) return null;
+        return include?.assessments ? { ...row, assessments: [] } : { ...row };
+      },
+    },
+    auditLog: {
+      async create({ data }) {
+        auditLogs.push(data);
+        return data;
+      },
+    },
+    async $transaction(fn) {
+      return fn(db);
+    },
+  };
+  return { db, auditLogs };
+}
+
+test('foreign getPatient writes PATIENT_ACCESS_DENIED', async () => {
+  const { db, auditLogs } = createPatientAccessMock([
+    { id: 'pat-b', doctorId: 'doc-b', name: null, sourceSubjectId: null },
+  ]);
+  const service = createClinicalService(db, { predict: async () => { throw new Error('unused'); } });
+  const result = await service.getPatient('pat-b', 'doc-a');
+  assert.equal(result, null);
+  assert.deepEqual(auditLogs, [{
+    actorId: 'doc-a',
+    action: 'PATIENT_ACCESS_DENIED',
+    targetId: 'pat-b',
+  }]);
+});
+
+test('getPatient on unknown id does not write PATIENT_ACCESS_DENIED', async () => {
+  const { db, auditLogs } = createPatientAccessMock([]);
+  const service = createClinicalService(db, { predict: async () => { throw new Error('unused'); } });
+  const result = await service.getPatient('missing', 'doc-a');
+  assert.equal(result, null);
+  assert.equal(auditLogs.length, 0);
+});
+
 test('foreign predict writes PREDICTION_DENIED and skips inference', async () => {
   let inferenceCalls = 0;
   const { db, auditLogs } = createMockDb([

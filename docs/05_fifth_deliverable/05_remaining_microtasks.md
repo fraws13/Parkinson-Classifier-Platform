@@ -39,13 +39,11 @@ python -B tests/integration/run.py run --mode manual --api-role application --st
 
 | ID | Microtask | Done when |
 | --- | --- | --- |
-| **A1** | Allineare denial ownership a **HTTP 403** su predict “foreign” (`C-US-01.B`) | `clinicalService.predict` (e controller) restituiscono `403` con messaggio generico allowlist; suite `C-US-01.B` PASS; `S-06` resta PASS |
-| **A2** | Stesso contratto **403** su read/predict post-revoca (`C-US-02.A`: `revoked_read`, `revoked_predict`) | path get/predict dopo transfer → `403`; `C-US-02.A` PASS |
-| **A3** | (Opzionale ma consigliato) Estendere audit denial anche a **GET paziente** / altri verb ownership se oggi solo predict è coperto | evidenza audit coerente; non rompere `D-05.*` |
-| **A4** | Report remediation `C-US-*` in questa cartella (`06_…`) | nota D5 come `01`–`04` |
+| **A1–A4** | **Done — keep HTTP 404** (fail-closed ownership contract) | `08_ownership_denial_404_contract.md`; D2 US-01.B / US-02.A revised; suite `C-US-*` assert 404 |
+| **A3** | **Done — `PATIENT_ACCESS_DENIED`** su GET / delete / assessment / feedback se il paziente (o assessment) esiste ma non è del medico | `clinicalService.js`; `KNOWN_OUTCOMES`; unit test |
 | **A5** | Rebuild immagini + suite `manual` + `automatic` `--api-role application --strict` | `exit_code: 0` (o solo SKIPPED ammessi); salvare `tests/integration/results/…` |
 
-> Se il team decide di **tenere 404** per privacy (fail-closed), allora A1–A2 diventano: aggiornare D2 / acceptance criteria e far passare `C-US-*` come contratto documentale rivisto (serve decisione esplicita in report).
+> Decisione: **non** migrare a 403 (evita oracle di esistenza/ownership). Dettaglio in `08_ownership_denial_404_contract.md`.
 
 ---
 
@@ -145,7 +143,7 @@ Allineati a RF-21, RNF-08 e forecast D4 (`kind` multi-node).
 ## 9. Ordine consigliato
 
 ```text
-A (C-US 403 + suite green)
+A (C-US 404 contract done → suite green A5)
   → B (E2 slim/non-root + secrets tmpfs B5 + Scout AFTER)
     → C (K8s: C1 → C1b metrics-server → C2/B5 secrets → … → C7/C7b → C8*)
       → D (D1a DoS perimetro ≠ D1b carico legittimo + HPA profiles)
@@ -163,7 +161,7 @@ Vincoli operativi:
 
 ## 10. Definition of Done (Deliverable 5 “chiuso” minimo corso)
 
-- [ ] Suite Antonio: nessun FAIL obbligatorio (`C-US-*` risolti o contratto aggiornato).
+- [ ] Suite Antonio: nessun FAIL obbligatorio (`C-US-*` allineati al contratto 404; verificare con **A5**).
 - [ ] Scout BEFORE (D4) + AFTER (D5) con delta e rationale residue; immagini non-root.
 - [ ] Secrets via file/tmpfs (Compose + K8s), non solo ENV.
 - [ ] Cluster K8s + **metrics-server** + Ingress TLS; demo delete-pod app (**C10**) e evidenza PVC/DB (**C4b**/**C10b**).

@@ -77,13 +77,13 @@ python -B tests/integration/run.py run --mode manual --api-role application --st
 | --- | --- | --- |
 | `S-06` / ownership denials | PASS (404 + generic message) | PASS |
 | `D-05.PREDICT` | FAIL — `new_events: 0` | PASS — correlated `PREDICTION_DENIED` |
-| `C-US-01.B` | FAIL (expects 403) | Still FAIL until HTTP contract change |
+| `C-US-01.B` | FAIL (literal D2 403) | PASS under D5 **404** contract (`08_…`) |
 
 ---
 
 ## 6. Residual work for Deliverable 5
 
-See the microtask backlog: `05_remaining_microtasks.md` (blocks A–F). Immediate next: **`C-US-*` (403)** then Task E2 Scout AFTER and Kubernetes.
+See the microtask backlog: `05_remaining_microtasks.md` (blocks A–F). Ownership HTTP contract: **404 fail-closed** (`08_ownership_denial_404_contract.md`). Next engineering focus: Task E2 Scout AFTER and Kubernetes.
 
 Prior D5 items: `01_…` (I-02/X-05), `02_…` (D-02), `03_…` (D-05.LOGIN).
 
