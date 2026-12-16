@@ -125,21 +125,27 @@ services:
   nginx:
     labels: *run-labels
     image: ${TEST_EDGE_IMAGE:?}
+    user: '101:101'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges=true']
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,uid=101,gid=101,mode=0700
     networks: [default, edge]
     ports:
-      - '127.0.0.1:${TEST_HTTP_PORT:?}:80'
-      - '127.0.0.1:${TEST_HTTPS_PORT:?}:443'
+      - '127.0.0.1:${TEST_HTTP_PORT:?}:8080'
+      - '127.0.0.1:${TEST_HTTPS_PORT:?}:8443'
     volumes:
       - type: bind
         source: ${TEST_FILES:?}/nginx.conf
         target: /etc/nginx/nginx.conf
         read_only: true
         bind: { create_host_path: false }
-      - type: bind
-        source: ${TEST_FILES:?}/tls
+      - type: volume
+        source: tls
         target: /etc/nginx/certs
         read_only: true
-        bind: { create_host_path: false }
+        volume: { nocopy: true }
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
@@ -153,6 +159,9 @@ networks:
     labels: { org.parkinson.integration.run: "${TEST_PROJECT:?}" }
 
 volumes:
+  tls:
+    external: true
+    name: ${TEST_PROJECT:?}_tls
   primary:
     labels: { org.parkinson.integration.run: "${TEST_PROJECT:?}" }
   standby:

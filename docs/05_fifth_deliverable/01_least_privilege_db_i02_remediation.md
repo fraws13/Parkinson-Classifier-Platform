@@ -96,11 +96,7 @@ APP_DB_USER=parkinson_app
 APP_DB_PASSWORD=<strong unique secret>
 ```
 
-2. Rebuild and recreate the stack from the repository root:
-
-```sh
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env up --build -d
-```
+2. Follow the [B4 startup procedure](container_hardening_b4_nginx.md#provision-and-start-a-local-demonstration) for the required external TLS volume and Compose settings. For an existing installation, validate the intended identity before restarting. Keep the same project name, volume name and override files on the following Compose commands.
 
 3. Confirm migrate completed and API is healthy:
 

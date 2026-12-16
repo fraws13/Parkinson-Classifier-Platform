@@ -60,12 +60,68 @@ def same_path(actual, expected):
     return actual.casefold() == expected.casefold() if os.name == 'nt' else actual == expected
 
 
+def check_edge_container(resource, tls_name):
+    host = resource['HostConfig']
+    expected_tmpfs = {'/tmp': 'rw,noexec,nosuid,nodev,size=32m,uid=101,gid=101,mode=0700'}
+    require(resource['Config']['User'] == '101:101' and host['ReadonlyRootfs'] and
+            not any(host.get(k) for k in ('Privileged', 'CapAdd', 'GroupAdd', 'Devices', 'VolumesFrom')) and
+            host['CapDrop'] == ['ALL'] and host['SecurityOpt'] == ['no-new-privileges=true'] and
+            host.get('Tmpfs') == expected_tmpfs, 'NGINX runtime restrictions differ')
+    tls = [m for m in host.get('Mounts', []) if m['Target'] == '/etc/nginx/certs']
+    require(len(tls) == 1 and tls[0]['Source'] == tls_name and tls[0]['Type'] == 'volume' and
+            tls[0]['ReadOnly'] and tls[0]['VolumeOptions'].get('NoCopy') is True,
+            'NGINX requires the dedicated read-only no-copy volume')
+
+
+def verify_edge_processes(execute):
+    # Report only fixed kernel fields. Do not collect command lines or environments.
+    text = execute('nginx', '/bin/sh', '-ec', r"""
+        test "$(cat /tmp/nginx.pid)" = 1
+        test "$(stat -c '%u:%g:%a' /tmp)" = 101:101:700
+        test "$(stat -c '%u:%g:%a' /etc/nginx/certs)" = 101:101:500
+        for file in server.key server.crt; do
+            test "$(stat -c '%u:%g:%a' /etc/nginx/certs/$file)" = 101:101:400
+        done
+        (exec 3</etc/nginx/certs/server.key)
+        if (exec 3>>/etc/nginx/certs/server.key) 2>/dev/null; then exit 1; fi
+        nginx -t >/dev/null 2>&1
+        awk '$5=="/" || $5=="/tmp" || $5=="/etc/nginx/certs" || $5=="/etc/nginx/nginx.conf" {
+            print "mount",$5,$6
+        }' /proc/self/mountinfo
+        for proc in /proc/[0-9]*; do
+            [ "$(cat "$proc/comm" 2>/dev/null)" = nginx ] || continue
+            awk '/^(Pid|PPid|Uid|Gid|Groups|CapEff|CapBnd|NoNewPrivs):/ {print}' "$proc/status"
+        done
+    """, name='Verify NGINX processes and TLS mount')
+    mounts, processes = {}, []
+    for line in text.splitlines():
+        if line.startswith('mount '):
+            _, target, options = line.split()
+            mounts[target] = options.split(',')
+        else:
+            field, value = line.split(':', 1)
+            if field == 'Pid':
+                processes.append({})
+            processes[-1][field] = value.split()
+    require('ro' in mounts['/'] and 'ro' in mounts['/etc/nginx/certs'] and
+            'ro' in mounts.get('/etc/nginx/nginx.conf', mounts['/']) and
+            {'rw', 'noexec', 'nosuid', 'nodev'} <= set(mounts['/tmp']), 'Unexpected NGINX mount flags')
+    require(len(processes) >= 2 and processes[0]['Pid'] == ['1'] and
+            all(p['PPid'] == ['1'] for p in processes[1:]), 'Missing NGINX master or workers')
+    for proc in processes:
+        require(proc['Uid'] == proc['Gid'] == ['101'] * 4 and set(proc['Groups']) <= {'101'} and
+                proc['NoNewPrivs'] == ['1'] and int(proc['CapEff'][0], 16) == int(proc['CapBnd'][0], 16) == 0,
+                'Unexpected NGINX process privilege')
+    return {'processes': processes, 'mounts': mounts, 'config_valid': True, 'key_read_only': True}
+
+
 class Stack:
     def __init__(self, docker, context, project, suite_dir, staging=None, variables=None):
         require(PROJECT_NAME.fullmatch(project), 'Expected a generated integration project name')
         self.project = project
         self.ids = {}
         self.owns_project = False
+        self.tls = None
         self.env = {key: value for key, value in os.environ.items()
                     if not key.upper().startswith(('COMPOSE_', 'TEST_'))
                     and key.upper() not in ('DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH')}
@@ -107,8 +163,8 @@ class Stack:
         config = json.loads(self.compose('config', '--format', 'json'))
         require(config['name'] == self.project and set(config['services']) == set(SERVICES),
                 'Unexpected resolved Compose project or service inventory')
-        self.ports = {'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(http_port)}],
-                      '443/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(https_port)}]}
+        self.ports = {'8080/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(http_port)}],
+                      '8443/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(https_port)}]}
         self.mounts = {
             'postgres': {'/var/lib/postgresql/data': ('volume', 'primary', False),
                          '/docker-entrypoint-initdb.d': ('bind', str(staging / 'db-init'), True)},
@@ -118,7 +174,7 @@ class Stack:
                    '/app/model_registry': ('volume', 'registry', True)},
             'api': {},
             'nginx': {'/etc/nginx/nginx.conf': ('bind', str(staging / 'nginx.conf'), True),
-                      '/etc/nginx/certs': ('bind', str(staging / 'tls'), True)},
+                      '/etc/nginx/certs': ('volume', 'tls', True)},
         }
         for service, spec in config['services'].items():
             require(not (set(spec) & {'build', 'env_file', 'extends', 'profiles', 'privileged', 'devices',
@@ -139,6 +195,11 @@ class Stack:
                 require(kind == actual_kind and read_only == actual_read_only and same_path(actual_source, source),
                         'Unexpected Compose mount or access mode')
             require(spec.get('image'), 'Each Compose service needs a local image')
+        tls = config['volumes'].pop('tls')
+        require(tls == {'external': True, 'name': self.project + '_tls'}, 'Unexpected external test volume')
+        sources = config['services']['nginx']['volumes']
+        require(len(sources) == 2 and any(m['target'] == '/etc/nginx/certs' and
+                m.get('volume', {}).get('nocopy') is True for m in sources), 'TLS copy-up must be disabled')
         for kind, expected in (('networks', {'default', 'edge'}), ('volumes', {'primary', 'standby', 'registry'})):
             require(set(config[kind]) == expected, 'Unexpected Compose network or volume inventory')
             for key, resource in config[kind].items():
@@ -195,6 +256,8 @@ class Stack:
             expected_source = f'{self.project}_{source}' if kind == 'volume' else source
             require(mount['Type'] == kind and same_path(actual_source, expected_source) and mount['RW'] != read_only,
                     'Unexpected runtime mount or permissions')
+        if service == 'nginx':
+            check_edge_container(resource, self.project + '_tls')
         if service == 'ml':
             require(resource['Config']['User'] == '65532:65532' and host['ReadonlyRootfs'] and
                     host['CapDrop'] == ['ALL'] and 'no-new-privileges=true' in host['SecurityOpt'] and
@@ -205,7 +268,7 @@ class Stack:
                     'ML sandbox does not match the pre-deserialization policy')
         user = resource['Config']['User']
         return {'networks': sorted(networks), 'mount_targets': sorted(mount_table), 'ports': sorted(host['PortBindings'] or {}),
-                'user': user if user in ('', 'root', '65532:65532', 'postgres', 'node', 'nginx') else 'other',
+                'user': user if user in ('', 'root', '65532:65532', 'postgres', 'node', 'nginx', '101:101') else 'other',
                 'read_only_root': host['ReadonlyRootfs']}
 
     def owner(self, kind, resource):
@@ -294,7 +357,18 @@ class Stack:
     def remove(self):
         current = self.inventory()
         require(not any(item['State']['Running'] for item in current['container']), 'Stop test containers before removal')
+        from tls_volume import Volume
+        volume = self.tls or Volume(self.docker, self.project + '_tls', self.project)
+        if volume.exists():
+            receipt = volume.verify_identity()
+            owned = [c['Id'] for c in current['container'] if self.owner('container', c) == 'nginx']
+            require(volume.consumers() == owned and (owned or self.tls is not None),
+                    'Unexpected integration TLS volume or consumers')
+        else:
+            volume = None
         for kind in ('container', 'network', 'volume'):
             for resource in current[kind]:
                 self.docker(kind, 'rm', resource.get('Id') or resource['Name'], name='Remove owned test ' + kind)
+        if volume:
+            volume.remove(receipt)
         require(not any(self.resources().values()), 'Some test resources were not removed')

@@ -1,27 +1,17 @@
-# Edge reverse proxy: TLS termination + rate limiting (RF-22)
-FROM nginx:1.30.8-alpine
+# RF-22. The runtime must supply the certificate directory read-only.
+FROM docker.io/nginx/nginx-unprivileged:1.30.9-alpine@sha256:4d4a6da0f8f556d28219a23cf9560936a6c340575989adb5446e56847bf74829
 
-RUN apk add --no-cache openssl \
-  && mkdir -p /etc/nginx/certs \
-  && printf '%s\n' \
-    '[req]' \
-    'default_bits=2048' \
-    'prompt=no' \
-    'distinguished_name=dn' \
-    'x509_extensions=v3_req' \
-    '[dn]' \
-    'CN=127.0.0.1' \
-    '[v3_req]' \
-    'subjectAltName=IP:127.0.0.1,DNS:localhost' \
-    > /tmp/openssl.cnf \
-  && openssl req -x509 -nodes -days 825 -newkey rsa:2048 \
-    -keyout /etc/nginx/certs/server.key \
-    -out /etc/nginx/certs/server.crt \
-    -config /tmp/openssl.cnf
-
+USER 0:0
+RUN apk upgrade --no-cache \
+  && (command -v curl || apk add --no-cache curl) \
+  && mkdir -p /etc/nginx/certs
 COPY nginx.conf /etc/nginx/nginx.conf
 
-EXPOSE 80 443
-
+USER 101:101
+# The project supplies a complete configuration. Skip image template writers.
+ENTRYPOINT []
+CMD ["nginx", "-g", "daemon off;"]
+STOPSIGNAL SIGQUIT
+EXPOSE 8080 8443
 HEALTHCHECK --interval=10s --timeout=5s --retries=8 --start-period=10s \
-  CMD wget -qO- --no-check-certificate https://127.0.0.1/api/health >/dev/null || exit 1
+  CMD ["curl", "--silent", "--fail", "--max-time", "4", "--cacert", "/etc/nginx/certs/server.crt", "--output", "/dev/null", "https://127.0.0.1:8443/api/health"]

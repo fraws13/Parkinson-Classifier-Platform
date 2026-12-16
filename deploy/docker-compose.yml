@@ -221,17 +221,29 @@ services:
       context: ./nginx
       dockerfile: Dockerfile
     image: parkinson-nginx:mvp
+    user: '101:101'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges=true']
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,uid=101,gid=101,mode=0700
     ports:
-      - '80:80'
-      - '443:443'
+      - '80:8080'
+      - '443:8443'
     volumes:
-      - ./nginx/certs/server.crt:/etc/nginx/certs/server.crt:ro
-      - ./nginx/certs/server.key:/etc/nginx/certs/server.key:ro
+      - type: volume
+        source: edge_tls
+        target: /etc/nginx/certs
+        read_only: true
+        volume: { nocopy: true }
     depends_on:
       api:
         condition: service_healthy
 
 volumes:
+  edge_tls:
+    external: true
+    name: ${NGINX_TLS_VOLUME:-parkinson-tls-demo}
   parkinson_pg_data:
   parkinson_pg_replica_data:
   model_registry:

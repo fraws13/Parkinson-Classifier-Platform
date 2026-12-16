@@ -432,13 +432,9 @@ Following the principle of minimal justified intervention to avoid unnecessary r
 
 The application requires Node.js `>=22.12.0` (verified up to Node 24.x) and a Python 3.12+ virtual environment. From the repository root: run `npm ci`, copy `apps/api/.env.example` to `apps/api/.env`, and configure `FIELD_ENCRYPTION_KEY` alongside distinct `ADMIN_PASSWORD` and `DOCTOR_PASSWORD` values (minimum 12 characters each).
 
-6-container Docker Compose stack (recommended path), after stopping any manually started `parkinson-api` / `parkinson-ml` containers. Database credentials reside in `deploy/.env`. Healthcheck-orchestrated startup order: PostgreSQL primary healthy → `postgres-replica` and `ml` → `retraining-worker` and `api` → `nginx`.
+> **Current Docker startup (D5 B4).** Follow the [TLS volume and Compose procedure](../05_fifth_deliverable/container_hardening_b4_nginx.md#provision-and-start-a-local-demonstration) before first start. The earlier D4 certificate file mounts and startup command are obsolete. Compose now requires a provisioned external TLS volume.
 
-```sh
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env up --build -d
-```
-
-- HTTPS edge: `https://127.0.0.1` (NGINX `1.30.8-alpine` → `api:3001` running with `NODE_ENV=production`, `mkcert` / self-signed certificate);
+- HTTPS edge at `https://127.0.0.1` through unprivileged NGINX on internal port 8443 to `api:3001`. Scope demonstration trust to the client.
 - HTTP `:80` → `301` redirect to HTTPS;
 - PostgreSQL `16.16` primary/replica bound strictly to host loopback `127.0.0.1:5432` / `127.0.0.1:5433` for administrative tooling;
 - API and ML services unexposed on the host.

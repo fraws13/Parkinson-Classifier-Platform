@@ -144,23 +144,13 @@ For a normal local deployment, prepare the following inputs outside version cont
 
 1. Use [deploy/.env.example](../../deploy/.env.example) to prepare `deploy/.env`. Supply distinct bootstrap, replication and application DB credentials. Use URL-safe passwords because Compose interpolates them into connection URLs.
 2. Use [apps/api/.env.example](../../apps/api/.env.example) to prepare `apps/api/.env`. Set `FIELD_ENCRYPTION_KEY` to a base64 encoding of 32 random bytes for a **new** database. Keep the existing key when reopening encrypted data. Leave `RETRAIN_MIN_F1_DELTA` and `RETRAIN_MAX_RECALL_DROP` unset for the standard gate.
-3. Compose points to tracked demonstration files in `deploy/nginx/certs/`. Never replace them with a private deployment key in the checkout. Use an external override to mount the intended certificate and key read-only at the same container targets. Keep secret values out of command output.
+3. Provision and validate the dedicated external TLS volume following the [B4 startup procedure](container_hardening_b4_nginx.md#provision-and-start-a-local-demonstration). Export `NGINX_TLS_VOLUME` with that volume name in the Compose shell. Retire any former TLS file overrides. Keep the private key outside the checkout.
 4. Set `project` to the intended Compose project name. Reuse an existing project **only after the migration precautions in §3.1**. Confirm that the configured image tags resolve to the intended builds. The default `:mvp` names do not select the measured images in §2.3 automatically.
-
-Save this example outside the checkout. Set `tls_override` to its path and export `TLS_CERT_FILE` and `TLS_KEY_FILE` as absolute paths to the local files.
-
-~~~yaml
-services:
-  nginx:
-    volumes:
-      - "${TLS_CERT_FILE:?}:/etc/nginx/certs/server.crt:ro"
-      - "${TLS_KEY_FILE:?}:/etc/nginx/certs/server.key:ro"
-~~~
 
 With prepared images, run from the repository root. Include the same image override files on every command if using custom tags.
 
 ~~~bash
-stack=(docker compose -p "$project" --env-file deploy/.env -f deploy/docker-compose.yml -f "$tls_override")
+stack=(docker compose -p "$project" --env-file deploy/.env -f deploy/docker-compose.yml)
 "${stack[@]}" config --quiet
 "${stack[@]}" up -d --no-build --pull never
 "${stack[@]}" ps -a

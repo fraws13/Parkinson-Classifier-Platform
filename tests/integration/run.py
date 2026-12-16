@@ -19,12 +19,15 @@ import time
 
 from browser_session import run_browser_session
 from database_checks import NAME, NOTE, PSQL, observe, status
-from docker_stack import EnvironmentError, SERVICES, Stack, command, require
+from docker_stack import EnvironmentError, SERVICES, Stack, command, require, verify_edge_processes
 from integrity import BASELINE_MODEL, ROOT, snapshot, stage_model
 from unit_results import classify_unit_tests
 
 
 DIRECTORY = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / 'deploy/nginx'))
+from tls_volume import TLSError, Volume
+
 COUNTS = ('PASS', 'FAIL', 'BLOCKED', 'SKIPPED')
 READY_SECONDS = 20
 
@@ -43,7 +46,8 @@ def argument_parser():
     run.add_argument('--http-port', type=int, default=19080)
     run.add_argument('--https-port', type=int, default=19443)
     run.add_argument('--git', default='git')
-    run.add_argument('--openssl', default='openssl')
+    run.add_argument('--edge-id', help='Require this exact local NGINX image ID')
+    run.add_argument('--edge-check-only', action='store_true', help='Run isolated TLS and process gate only')
     run.add_argument('--node', default='node')
     run.add_argument('--api-role', choices=('bootstrap', 'application'), default='bootstrap')
     run.add_argument('--model-sha256', default=BASELINE_MODEL, help='Independently reviewed SHA-256 for the committed model')
@@ -112,10 +116,6 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO it_appli
     (staging / 'nginx.conf').write_text(
         source.replace(redirect, f'return 301 https://127.0.0.1:{args.https_port}$request_uri;'), encoding='utf-8',
     )
-    command([args.openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes', '-days', '1',
-             '-subj', '/CN=Parkinson Integration', '-addext', 'subjectAltName=IP:127.0.0.1',
-             '-keyout', str(staging / 'tls/server.key'), '-out', variables['TEST_TLS_CERT']],
-            env={**os.environ, 'MSYS2_ARG_CONV_EXCL': '*'}, name='Generate dedicated loopback TLS certificate')
     return variables, marker
 
 
@@ -125,6 +125,9 @@ def healthy_https(variables):
     while True:
         connection = http.client.HTTPSConnection('127.0.0.1', int(variables['TEST_HTTPS_PORT']), context=tls, timeout=2)
         try:
+            connection.connect()
+            expected = ssl.PEM_cert_to_DER_cert(Path(variables['TEST_TLS_CERT']).read_text('ascii'))
+            require(connection.sock.getpeercert(binary_form=True) == expected, 'Unexpected served certificate')
             connection.request('GET', '/api/health')
             response = connection.getresponse()
             response.read()
@@ -226,6 +229,8 @@ def run(args):
     require(re.fullmatch(r'[0-9a-f]{64}', args.model_sha256), 'Expected a lowercase reviewed SHA-256 digest')
     require(all(1024 <= port <= 65535 for port in (args.http_port, args.https_port)) and
             args.http_port != args.https_port, 'Choose two different unprivileged ports')
+    require(not (args.edge_check_only and (args.config_only or args.browser or args.unit_tests)),
+            'The separate TLS gate cannot replace selected regression tests')
     output_path = args.output.resolve()
     require(not output_path.is_relative_to(ROOT) or output_path.is_relative_to(DIRECTORY / 'results'),
             'Place report output outside the checkout or under tests/integration/results')
@@ -254,21 +259,36 @@ def run(args):
                 for port in (args.http_port, args.https_port):
                     with socket.socket() as test_socket:
                         test_socket.bind(('127.0.0.1', port))
+                if args.edge_id:
+                    require(stack.inspect('image', images['nginx'])['Id'] == args.edge_id, 'Unexpected edge image')
+                stack.tls = Volume(stack.docker, project + '_tls', project)
+                report['tls'] = stack.tls.create(Path(variables['TEST_TLS_CERT']))
                 report['containers'] = stack.create(images)
+                require(not args.edge_id or stack.images['nginx']['id'] == args.edge_id, 'Edge identity changed')
+                require(stack.tls.consumers() == [stack.ids['nginx']], 'Unexpected TLS consumer')
                 report['images'] = stack.images
                 stack.compose('start', '--wait', '--wait-timeout', '105', timeout=130)
+                report['edge_runtime'] = verify_edge_processes(stack.exec)
                 healthy_https(variables)
+                report['edge_runtime']['served_certificate_match'] = True
                 verify_ml_network(stack)
                 add('I-01', 'security', 'PASS', {'default_route_in_ml': False, 'verified_tls': True})
-                run_checks(stack, args, variables, marker, results, add)
-        except (EnvironmentError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+                if not args.edge_check_only:
+                    run_checks(stack, args, variables, marker, results, add)
+        except (TLSError, EnvironmentError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
             aborted = True
-            reason = str(error) if isinstance(error, EnvironmentError) else type(error).__name__
+            reason = str(error) if isinstance(error, (EnvironmentError, TLSError)) else type(error).__name__
             add('X-01', 'environment', 'BLOCKED', {'reason': reason})
         except (ValueError, KeyError, TypeError, IndexError) as error:
             aborted = True
             add('X-01', 'suite', 'BLOCKED', {'reason': type(error).__name__})
         finally:
+            if stack and stack.tls and not stack.owns_project and 'tls' in report:
+                try:
+                    stack.tls.remove(report['tls']['receipt'])
+                except (EnvironmentError, TLSError):
+                    aborted = True
+                    add('X-02', 'environment', 'BLOCKED', {'reason': 'TLS cleanup incomplete'})
             if stack and stack.owns_project:
                 try:
                     report['resources'] = stack.stop()
@@ -276,9 +296,9 @@ def run(args):
                         stack.remove()
                         report['resources_removed'] = True
                     add('X-02', 'environment', 'PASS', {'stopped': True, 'removed': args.remove})
-                except (EnvironmentError, ValueError, KeyError) as error:
+                except (TLSError, EnvironmentError, ValueError, KeyError) as error:
                     aborted = True
-                    reason = str(error) if isinstance(error, EnvironmentError) else type(error).__name__
+                    reason = str(error) if isinstance(error, (EnvironmentError, TLSError)) else type(error).__name__
                     add('X-02', 'environment', 'BLOCKED', {'reason': reason})
             if before is not None:
                 try:
@@ -307,8 +327,8 @@ def main():
             stack.remove()
         print(json.dumps({'project': args.project, 'operation': args.operation, 'stopped': stopped}))
         return 0
-    except (EnvironmentError, OSError, ValueError) as error:
-        print(str(error) if isinstance(error, EnvironmentError) else type(error).__name__, file=sys.stderr)
+    except (TLSError, EnvironmentError, OSError, ValueError) as error:
+        print(str(error) if isinstance(error, (EnvironmentError, TLSError)) else type(error).__name__, file=sys.stderr)
         return 2
 
 

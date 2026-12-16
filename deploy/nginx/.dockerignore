@@ -1,0 +1,4 @@
+# Only the static configuration belongs in the edge build context.
+*
+!Dockerfile
+!nginx.conf

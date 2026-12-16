@@ -5,17 +5,17 @@ The suite exercises the deployed clinical and identity API over HTTPS, PostgreSQ
 ## Prerequisites
 
 - A local Linux-container Docker Engine and Docker Compose v2 with support for JSON output from config, create with pull policy, and start with wait. The reference run used Docker Engine 29 and Docker Compose 5.8.
-- Python 3.10 or later, Git, and OpenSSL 1.1.1 or later with req -addext support. There are no Python package dependencies. The checkout needs the reviewed pipeline blob in HEAD.
+- Python 3.10 or later and Git. Load the [B4 TLS helper](../../deploy/nginx/tls_volume.py) image locally as `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`. The offline helper generates certificates inside Docker. There are no Python package dependencies. The checkout needs the reviewed pipeline blob in HEAD.
 - Local PostgreSQL 16, API, ML and NGINX images. The defaults are postgres:16.16, parkinson-api:mvp, parkinson-ml:mvp and parkinson-nginx:mvp. Use the images from the checkout under test or compatible candidate images.
 - For the browser smoke test, Node.js 22.12 or later and Chromium, Chrome or Edge with headless DevTools support. A browser binary and any required OS libraries must already be installed.
 
 ## Quick start
 
-Run the following from the repository root. Add --openssl with the executable path if OpenSSL is outside PATH. The --docker, --context, --git and --node options also accept tool overrides. The first two go before the subcommand.
+Run the following from the repository root with compatible images. See the [B4 verification sequence](../../docs/05_fifth_deliverable/container_hardening_b4_nginx.md#verification-and-regression-comparison) for candidate selection and the historical strict cohort. The --docker, --context, --git and --node options also accept tool overrides. The first two go before the subcommand.
 
 ~~~sh
-python -B tests/integration/run.py run --mode manual --retain
-python -B tests/integration/run.py run --mode automatic --browser auto --expire-challenge --strict
+python -B tests/integration/run.py run --mode manual --api-role application --remove
+python -B tests/integration/run.py run --mode automatic --api-role application --browser auto --expire-challenge --strict --remove
 ~~~
 
 The manual scenario requests a job via the administrator trigger API after the feedback threshold has been exercised. The automatic scenario reaches the configured threshold through a policy update. Each run gets a new Compose project, database and volumes. Both scenarios require one PENDING job with the corresponding trigger reason, no start or finish timestamp, no produced model, and an empty model registry.
@@ -28,14 +28,14 @@ The normal MFA flow enrolls a synthetic doctor and verifies challenge completion
 
 ## Image selection and fixtures
 
-The runner uses local images and records the image IDs and available repository digests. Build or load candidate images separately using the project's build process, then select them explicitly. The runner works with both baseline and candidate tags and performs no pulls or builds.
+The runner uses local images and records the image IDs and available repository digests. Build or load candidate images separately using the project's build process, then select them explicitly. The runner performs no pulls or builds. Use a B4-compatible edge and pass its full local SHA-256 ID with --edge-id to enforce a specific candidate. Use --edge-check-only for a separate startup, TLS and isolation check before running the full cohort.
 
 ~~~sh
-python -B tests/integration/run.py run --mode manual --api-image parkinson-api:candidate --ml-image parkinson-ml:candidate --edge-image parkinson-nginx:candidate --strict
+python -B tests/integration/run.py run --mode manual --api-role application --remove --api-image parkinson-api:candidate --ml-image parkinson-ml:candidate --edge-image parkinson-nginx:candidate --strict
 python -B tests/integration/run.py run --config-only --strict
 ~~~
 
-The API image must provide Node, the application and its production database adapter under /app/apps/api. The ML image must provide Python, Uvicorn and the project's inference module and contract under /app. The NGINX image must accept the project's proxy configuration and use the standard NGINX certificate paths. --unit-tests runs the API's existing test script using the dependencies in the supplied API image.
+The API image must provide Node, the application and its production database adapter under /app/apps/api. The ML image must provide Python, Uvicorn and the project's inference module and contract under /app. The NGINX image must run as 101:101 with the B4 proxy configuration and internal ports 8080 and 8443. The suite stages a redirect to the chosen HTTPS loopback port. It disables image health checks for NGINX, so verify the embedded probe separately on the normal deployment. --unit-tests runs the API's existing test script using the dependencies in the supplied API image.
 
 U-01 requires a zero npm exit code and a complete, consistent Node TAP report with a passing test. A nonzero exit with a valid TAP report is a FAIL. Unavailable or inconsistent TAP is BLOCKED. The evidence keeps the exit code and parsed counters without saving command output.
 
@@ -49,20 +49,22 @@ The PostgreSQL bootstrap creates a marker in the per-run database. The administr
 
 The runner validates the resolved Compose configuration in memory. It creates containers without starting them and checks actual image IDs, port bindings, privileges, resource limits, mount targets and access modes, and network and volume ownership. The ML service runs as UID/GID 65532 with a read-only root filesystem, no Linux capabilities, no-new-privileges, bounded resources, and a restricted temporary filesystem. Its model and registry mounts are read-only. Only the proxy publishes ports, and the backend network is internal. Runtime checks confirm that ML has no default route and that HTTPS uses the new certificate.
 
-Temporary certificates, passwords and database initialization files are staged in a per-run temporary directory and removed at the end. The report saves redacted facts and counts. Docker retains test credentials in stopped container configuration and synthetic data in the test volumes while the resources are retained. The standalone stop and cleanup commands check the exact generated project name, both Docker ownership labels and each resource identity before acting.
+Each live run provisions its own `parkinson-it-<24 hex digits>_tls` volume. The helper validates the 101:101 directory (0500) and pair (0400), probes access as 101 and 65532, and exports only the public certificate. The edge mounts the volume read-only at `/etc/nginx/certs` with copy-up disabled. The runner compares the served certificate with the export before browser checks. The integration namespace excludes the normal demo volume.
+
+The temporary directory holds the public certificate, synthetic passwords and database initialization files. It expires at the end. The report saves redacted facts and counts. Docker retains test credentials in stopped container configuration and synthetic data in the test volumes while the resources are retained. The standalone stop and cleanup commands check the exact generated project name, both Docker ownership labels and each resource identity before acting.
 
 ~~~sh
 python -B tests/integration/run.py stop parkinson-it-<run-id>
 python -B tests/integration/run.py cleanup parkinson-it-<run-id>
 ~~~
 
-Replace the example with the full project name printed at run completion. --retain is the default and preserves stopped containers, networks and volumes for inspection. --remove requests removal after the run. The temporary bind sources expire after orchestration, so retained resources are for offline inspection. Start a fresh run to repeat the tests.
+Replace the example with the full project name printed at run completion. --retain is the default and preserves stopped containers, networks and volumes for inspection. --remove requests removal after the run, including the verified run-owned TLS volume. Retained volumes still hold the synthetic key until cleanup. The temporary bind sources expire after orchestration, so retained resources are for offline inspection. Start a fresh run to repeat the tests.
 
 X-05 sends the image's ordinary stop signal to PID 1 and checks for a clean exit within seven seconds. The current API image wraps Node in a shell that leaves the service running in this test. Cleanup can signal the single Node src/server.js process inside the verified test container, then use a time-bounded Docker stop if necessary. The cleanup outcome is reported independently of X-05.
 
 ## Results
 
-Each run writes a results.json file below tests/integration/results by default. --output can select an external directory. The report includes the checkout commit, checkout and ref fingerprints, test outcomes, actual image identities, and retained resources. Each check has a functional, security, documentation, environment, or suite classification. Result meanings are as follows.
+Each run writes a results.json file below tests/integration/results by default. --output can select an external directory. The report includes HEAD, dirty state, aggregate checkout and ref fingerprints, test outcomes, image identities and retained resources. X-03 compares the original `integrity.snapshot` results before setup and after cleanup. The function hashes all regular tracked and non-ignored untracked files and records symlink targets. This includes local in-memory hashing of any tracked demonstration key. Ensure that access is authorized before a run. Keep the checkout unchanged during the run. The report stores aggregate fingerprints only. TLS provisioning always uses a new synthetic identity. Each check has a functional, security, documentation, environment, or suite classification. Result meanings are as follows.
 
 Application-derived evidence is limited to pass conditions, counts and known categorical values. Unknown audit action names are counted. The model check emits a Boolean after checking its format and approved digest suffix. Raw audit rows, event IDs, model version strings, authentication data and clinical response bodies stay outside the report.
 
